@@ -1,0 +1,23 @@
+name: smart-ontology
+
+services:
+  smart-ontology:
+    image: ${SMART_ONTOLOGY_IMAGE:-smart-ontology:0.1.0-linux-amd64}
+    platform: linux/amd64
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    environment:
+      SMART_ONTOLOGY_PORT: ${SMART_ONTOLOGY_PORT:-3081}
+      SMART_ONTOLOGY_PUBLIC_URL: ${SMART_ONTOLOGY_PUBLIC_URL:-}
+      SMART_ONTOLOGY_MINERU_URL: ${SMART_ONTOLOGY_MINERU_URL:-}
+      SMART_ONTOLOGY_MINERU_TIER: ${SMART_ONTOLOGY_MINERU_TIER:-basic}
+      SMART_ONTOLOGY_MINERU_REVISION: ${SMART_ONTOLOGY_MINERU_REVISION:-4.2.3}
+      SMART_ONTOLOGY_MINERU_TOKEN: ${SMART_ONTOLOGY_MINERU_TOKEN:-}
+    ports:
+      - "127.0.0.1:${SMART_ONTOLOGY_PORT:-3081}:3081"
+    volumes:
+      - data:/var/lib/smart-ontology
+
+volumes:
+  data:

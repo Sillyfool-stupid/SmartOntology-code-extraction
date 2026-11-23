@@ -1,0 +1,11 @@
+.DS_Store
+.dsh/
+.venv/
+node_modules/
+__pycache__/
+.env
+.env.*
+!.env.example
+/output/
+/*.tar.gz
+/*.tar.gz.sha256

@@ -1,0 +1,5 @@
+{
+  "page": 8,
+  "figure": 7,
+  "transcription": "Figure 7, proposed wafer probing OCAP. Entry: short or open failure, or probe yield at or below 85%. The operator stops the process and reports to engineers. Decision: Is the failure related to the wafer? Yes -> inform semiconductor fabrication plant engineers. No -> check pogo pin condition, cleaning sheets and probing overdrive. After those checks, perform a buy-off on a good unit with at least 3 touchdowns. Next decision: Is the bin failure corrected? No -> good flow or reject scrap. Yes -> section 3 describes restarting the process, subject to review by the product engineer."
+}

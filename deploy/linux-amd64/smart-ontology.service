@@ -1,0 +1,21 @@
+[Unit]
+Description=Smart-Ontology DSH Web
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=smart-ontology
+Group=smart-ontology
+WorkingDirectory=/opt/multi-ontology/Smart-Ontology
+StateDirectory=smart-ontology
+StateDirectoryMode=0700
+UMask=0077
+Environment=DSH_HOME=/var/lib/smart-ontology
+Environment=SMART_ONTOLOGY_DEPLOYMENT_PATCH=deploy/linux-amd64/cordis.patch.yml
+ExecStart=/usr/bin/env node scripts/start.mjs
+Restart=on-failure
+RestartSec=4s
+
+[Install]
+WantedBy=multi-user.target

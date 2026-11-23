@@ -1,0 +1,22 @@
+services:
+  smart-ontology:
+    environment:
+      SMART_ONTOLOGY_MINERU_URL: http://mineru:8003
+      SMART_ONTOLOGY_MINERU_TIER: basic
+    depends_on:
+      mineru:
+        condition: service_healthy
+
+  mineru:
+    image: smart-ontology-mineru:4.2.3-cpu
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.mineru
+    init: true
+    restart: unless-stopped
+    volumes:
+      - mineru-models:/var/lib/mineru
+
+volumes:
+  mineru-models:

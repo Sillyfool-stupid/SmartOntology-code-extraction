@@ -1,0 +1,18 @@
+{
+  "name": "smart-ontology",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "workspaces": ["plugins/*"],
+  "scripts": {
+    "dev": "node scripts/start.mjs",
+    "config": "node scripts/start.mjs --dump-config",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.2.2-rc.5"
+  }
+}

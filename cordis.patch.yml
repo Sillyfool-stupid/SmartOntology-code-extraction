@@ -1,0 +1,11 @@
+- id: ui-brand-official
+  disabled: true
+- insert:
+    - id: smart-ontology-brand
+      name: ./plugins/brand/index.js
+    - id: smart-ontology-workbench
+      name: ./plugins/workbench/index.js
+- id: system-prompt
+  config:
+    personaPrefix: >-
+      You are the Smart-Ontology assistant, powered by the {{model}} model.

@@ -1,0 +1,8 @@
+- id: ui-settings-account
+  disabled: true
+- id: ui-settings-models
+  config:
+    credentialOnboarding: false
+- id: workspace-controller
+  config:
+    documentsDirectory: !!js dshHomePath('workspace')

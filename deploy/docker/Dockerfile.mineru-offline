@@ -1,0 +1,3 @@
+FROM smart-ontology-mineru:4.2.3-cpu
+COPY --chown=10002:10002 --from=mineru_models . /var/lib/mineru/models/
+ENV MINERU_MODEL_SOURCE=local HF_HUB_OFFLINE=1

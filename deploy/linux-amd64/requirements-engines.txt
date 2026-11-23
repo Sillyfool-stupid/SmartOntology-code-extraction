@@ -1,0 +1,7 @@
+ontogpt==1.2.0
+semantica==0.7.0
+pypdf==7.1.1
+rdflib==7.6.0
+httpx==0.28.1
+markdown-it-py==4.3.0
+pillow==13.0.0

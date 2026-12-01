@@ -15,6 +15,24 @@ npm run dev
 
 打开终端输出的本机访问链接。首次使用时，在 DSH 设置页配置对话模型。在左栏「案例」页顶端点击「新建案例」，会打开一条独立的 DSH 对话和右侧表单。填写名称后点击「建立案例」，业务问题可以稍后补齐。也可以先在一条未关联案例的对话中请 AI 起草，再从对话的「案例」按钮打开表单。已有案例可从左栏继续，也可用「在此案例新建对话」为该案例增加一条对话。对话与模型设置保存在 `.dsh/`，案例与材料默认保存在 `.dsh/smart-ontology/`。
 
+## 代码提取
+
+左侧「代码提取」与案例独立。点击「新建代码提取」，填写名称与说明，再输入服务所在机器可访问的代码仓绝对路径，点击「校验路径并保存」。Docker 或远程部署使用已挂载的服务端路径。
+
+可以单独上传 Markdown、TXT、PDF、DOCX，也可开启「扫描目录中的文档」并扫描仓库。核对勾选清单后，点击「确认材料并继续」：有文档时保存内容快照、解析并生成描述仓库功能结构的参考提示词；没有文档时可直接跳过。提示词支持编辑、保存、确认和历史版本查看，解析文本可查看出处。文档中的功能描述需在后续代码分析中验证。
+
+扫描排除依赖、构建产物和符号链接，Git 仓库应用 Git 忽略规则；普通目录使用固定排除规则并提示未应用 `.gitignore`。每轮最多 100 份文档、合计 128 MiB，扫描到达上限会提示结果不完整。PDF 与 DOCX 复用现有 Python 解析环境和 OCR 配置。Windows 优先使用 `.venv/Scripts/python.exe`，也可设置 `SMART_ONTOLOGY_PYTHON`。
+
+确认文档提示词（或跳过文档）后进入第四步「本体运行」。文档先抽取英文结构化事实并由程序组装有界提示词；每个代码证据包只附带相关事实。使用 Joern 解析只读源码快照，可选 AST / CFG / CPG；每批仅发送有限源码、文档事实和相关概念给现有配置的 LLM，抽取、对齐并汇成一个 `schema.ttl`。Schema 使用英文标识、定义、`sourceName` 和受控关系类型。默认 2 路并发抽取，结果先原子写入 staging JSON，再由单一合并器按顺序提交，支持本轮失败续跑和截断拆分。跨代码版本增量更新暂未接入。
+
+完成后进入与案例共用的「Schema 审阅」「语义覆盖与质量」「实例抽取」。代码任务的内部审阅状态不显示在案例列表。源码证据按文件和行号回查，实例仅使用定稿 Schema。
+
+Joern / Java 的 Docker 挂载见 `deploy/docker/compose.joern.yaml` 与部署文档。分阶段提示词集中在 `plugins/code-extraction/prompts/`。运行数据与单个 TTL 保存在数据目录的 `code-extractions/ontology/`，接口下载的是当前草稿。流程见[代码提取设计](docs/code-extraction-design.md)与[本体运行方案](docs/code-extraction-ontology-plan.md)。
+
+浏览器验收运行 `node scripts/smoke-code-extraction.mjs`，需要 Playwright 和 Chromium，可用 `SMART_ONTOLOGY_PLAYWRIGHT`、`SMART_ONTOLOGY_CHROME` 指定现有安装；使用临时数据和本地固定模型响应，不调用实际模型。设置 `SMART_ONTOLOGY_SCREENSHOT` 可保存验收截图。
+
+设置 `SMART_ONTOLOGY_TEST_DOCUMENT_PARSER=1` 可在浏览器验收中额外上传合成 PDF、DOCX，验证真实 Python 解析。未设置时只验证文本材料流程。
+
 ## 配置共用模型
 
 在 DSH「设置 → 模型 → 添加模型提供商 → 自定义模型 API」选择 **OpenAI Chat Completions**，填入基础 URL、模型 ID 和 API Key。基础 URL 以服务商要求的前缀为准，例如 `https://gateway.example/v1`。保存后在对话输入框的模型选择器中选中该模型，DSH 会把它设为默认。OntoCast、Semantica、OntoGPT、AI 诊断、Schema 融合和质量修订共用这个默认模型和凭据。新运行会记录提供商和模型 ID。若要让此前已指定模型的 DSH 对话也切换，请在该对话中选择一次新模型。

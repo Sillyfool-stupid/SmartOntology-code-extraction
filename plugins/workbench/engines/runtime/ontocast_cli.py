@@ -49,16 +49,22 @@ def install_model_controls():
     from contextvars import ContextVar
 
     profile = json.loads(os.environ.get("WB_CAST_MODEL_OPTIONS", "{}"))
+    # Keep the consolidation prompt bounded even when the document grows.
+    profile.setdefault("stages", {}).setdefault("ontology_consolidation", {}).setdefault("input_tokens", 12000)
     manifest = Path("calls.jsonl")
     pending = {}
     spent = {}
     nested = ContextVar("wb_recording_call", default=False)
     invoke = LLMTool._invoke_cached
+    call_number = 0
 
     async def controlled(tool, *args, **kwargs):
+        nonlocal call_number
         if nested.get():
             return await invoke(tool, *args, **kwargs)
         phase = current_llm_phase() or "unlabeled"
+        call_number += 1
+        call_id = call_number
         config = resolve(profile, phase)
         token = nested.set(True)
         usage = {}
@@ -130,6 +136,12 @@ def install_model_controls():
                     )
                     + "\n"
                 )
+            if phase == "ontology_consolidation":
+                with Path("intermediates.jsonl").open("a", encoding="utf-8") as out:
+                    out.write(json.dumps(dict(id=f"merge-call-{call_id}", stage="usage",
+                        title=f"合并模型调用 {call_id} · Token 与参数", status="failed" if error else "success",
+                        metrics=dict(estimated_input=size, usage=usage, parameters=sent, finish_reason=finish, error=error)),
+                        ensure_ascii=False) + "\n")
             nested.reset(token)
 
     LLMTool._invoke_cached = controlled
@@ -138,6 +150,10 @@ def install_model_controls():
 if __name__ == "__main__":
     install_compat()
     install_model_controls()
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from runtime.intermediates import install
+    install(json.loads(os.environ.get("WB_CAST_MODEL_OPTIONS", "{}")))
     from ontocast.cli._entry import ontocast
 
     ontocast()

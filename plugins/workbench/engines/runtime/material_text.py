@@ -166,7 +166,13 @@ def source_records(files, *, text_only=False, gaps=None, strict=True):
             suffix = Path(name).suffix.lower()
             cache = Path(item['parseCache']) if mineru else None
             document_gaps = [] if gaps is not None else None
-            if item['type'] == 'application/pdf' or suffix == '.pdf':
+            if item['type'] == 'application/x-smart-ontology-execution':
+                continue
+            elif item['type'] == 'application/x-smart-ontology-code':
+                import json
+                rows = (dict(text=row['text'], locator=row['locator'], ordinal=row['ordinal'], origin='code-snapshot')
+                        for row in json.loads(path.read_text(encoding='utf-8'))['records'])
+            elif item['type'] == 'application/pdf' or suffix == '.pdf':
                 pages = PdfReader(path).pages
                 pdf_pages += len(pages)
                 if len(pages) > 100 or pdf_pages > 120:
@@ -204,6 +210,6 @@ def source_records(files, *, text_only=False, gaps=None, strict=True):
                     document_gaps.append(dict(locator=name, message=message))
             if gaps is not None:
                 gaps.extend(dict(materialId=sid, **gap) for gap in document_gaps)
-    if sum(len(row['text']) for row in records) > 240_000:
+    if sum(len(row['text']) for row in records) > 240_000 and not all(item['type'] in {'application/x-smart-ontology-code', 'application/x-smart-ontology-execution'} for item in files):
         raise ValueError('本次选中的文本超过处理上限，请缩小材料范围')
     return records

@@ -24,7 +24,8 @@ export function summarize(value) {
     ...summary,
     input: usesArchivedMaterials(value, value.input?.materials) ? null : value.input,
     materials: value.materials.map(material => archivedMaterial(material) ? { ...material, archived: true } : material),
-    runs: runs.map(({ snapshot, factReviews, result: _result, diagnostics, ...run }) => ({ ...run, snapshot,
+    runs: runs.map(({ snapshot, factReviews, result: _result, diagnostics, intermediates, ...run }) => ({ ...run, snapshot,
+      intermediateCount: intermediates?.length ?? 0,
       hasDiagnostics: Boolean(diagnostics),
       factsReviewed: factReviews ? Object.keys(factReviews).length : 0,
       factsAccepted: factReviews ? Object.values(factReviews).filter(review => review.kind !== 'rejected').length : 0 })),
@@ -151,6 +152,8 @@ export class Runs {
 
   async start(caseId, { mode, engine = this.defaults()[mode], schemaId, retry }) {
     const adapter = this.engines.get(engine)
+    const codeCase = this.store.require(caseId).source === 'code'
+    if (codeCase !== (engine === 'joern-code')) throw new CaseError('代码任务与案例引擎不能混用', 409)
     if (!adapter?.capabilities.includes(mode)) throw new CaseError('该引擎不支持此阶段')
     if (!adapter.ready()) throw new CaseError(`请先完成 ${adapter.title} 的配置`, 409)
     const model = adapter.requiresModel ? modelIdentity(await this.models.resolve()) : null
@@ -214,7 +217,17 @@ export class Runs {
         const materials = this.materialInputs(state, run.snapshot)
         const questions = state.questionVersions.find(item => item.id === run.snapshot.question)?.text
         const result = await adapter.run({ mode: run.mode, title: state.title, questions, materials,
-          ...(schema && { ttl: schema.ttl, iri: schema.iri }) }, this.lifetime.signal, model)
+          ...(schema && { ttl: schema.ttl, iri: schema.iri }) }, this.lifetime.signal, model, event => {
+          if (!event || typeof event.id !== 'string') return
+          this.store.update(caseId, value => {
+            const record = value.runs.find(item => item.id === run.id)
+            record.intermediates ??= []
+            const index = record.intermediates.findIndex(item => item.id === event.id)
+            const checkpoint = { ...event, updatedAt: time() }
+            if (index < 0) record.intermediates.push(checkpoint)
+            else record.intermediates[index] = checkpoint
+          })
+        })
         if (typeof result?.ttl !== 'string' || !Array.isArray(result.anchors) ||
             !Array.isArray(run.mode === 'ontology' ? result.elements : result.facts)) throw new Error('引擎没有返回约定产物')
         this.store.update(caseId, value => {
@@ -232,6 +245,9 @@ export class Runs {
           Object.assign(record, interrupted ? { status: 'queued' }
             : { status: 'failed', finishedAt: time(), error: error.message })
           if (!interrupted && error.diagnostics) record.diagnostics = error.diagnostics
+          if (!interrupted) for (const item of record.intermediates ?? []) {
+            if (item.status === 'running') Object.assign(item, { status: 'failed', error: error.message, updatedAt: time() })
+          }
           delete record.workerPid
         })
       }
@@ -275,8 +291,10 @@ export class Runs {
       schemaDraft: value.schemaDraft && { ...value.schemaDraft, history: undefined, qualityScope: undefined, qualityEdits: undefined,
       canUndo: Boolean(value.schemaDraft.history?.length), canUndoQuality: Boolean(value.schemaDraft.history?.length) &&
         JSON.stringify(value.schemaDraft.qualityEdits ?? []) !== JSON.stringify(value.schemaDraft.history.at(-1).qualityEdits ?? []), changes },
-      runs: value.runs.map(({ result, factReviews, diagnostics, ...run }) => ({ ...run, hasDiagnostics: Boolean(diagnostics), result: result && {
+      runs: value.runs.map(({ result, factReviews, diagnostics, intermediates, ...run }) => ({ ...run,
+        intermediateCount: intermediates?.length ?? 0, hasDiagnostics: Boolean(diagnostics), result: result && {
         anchors: result.anchors, elements: result.elements,
+        ...(value.source === 'code' && { codeStats: result.codeStats, unresolved: result.unresolved, conflicts: result.conflicts }),
         facts: result.facts?.map((fact, index) => ({ ...fact, decision: factReviews?.[index] })),
       }, factsAccepted: factReviews ? Object.values(factReviews).filter(review => review.kind !== 'rejected').length : 0 })) }
   }

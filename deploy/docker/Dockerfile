@@ -4,6 +4,7 @@ WORKDIR /opt/smart-ontology
 COPY package.json package-lock.json ./
 COPY plugins/brand/package.json plugins/brand/package.json
 COPY plugins/workbench/package.json plugins/workbench/package.json
+COPY plugins/code-extraction/package.json plugins/code-extraction/package.json
 RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund
 
 FROM python:3.12-slim-bookworm AS python-build
@@ -20,7 +21,7 @@ FROM python-build AS additional-deps
 COPY deploy/linux-amd64/requirements-engines.txt /tmp/requirements-engines.txt
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv venv /opt/engine-venv && \
-    uv pip install --python /opt/engine-venv/bin/python -r /tmp/requirements-engines.txt
+    uv pip install --no-cache --python /opt/engine-venv/bin/python -r /tmp/requirements-engines.txt
 
 FROM python:3.12-slim-bookworm
 RUN groupadd --gid 10001 smart-ontology \
@@ -36,6 +37,7 @@ COPY plugins/ ./plugins/
 COPY scripts/start.mjs ./scripts/start.mjs
 COPY deploy/linux-amd64/cordis.patch.yml ./deploy/linux-amd64/cordis.patch.yml
 COPY deploy/docker/entrypoint.sh ./deploy/docker/entrypoint.sh
+RUN sed -i 's/\r$//' deploy/docker/entrypoint.sh
 ENV HOME=/var/lib/smart-ontology \
     DSH_HOME=/var/lib/smart-ontology \
     SMART_ONTOLOGY_DEPLOYMENT_PATCH=deploy/linux-amd64/cordis.patch.yml \

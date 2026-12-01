@@ -10,7 +10,10 @@ KINDS = {
     "relation": OWL.ObjectProperty,
     "field": OWL.DatatypeProperty,
 }
-MODULES = {"领域", "任务", "应用", "上层", "待归类"}
+MODULES = {
+    "domain", "task", "application", "upper", "unclassified",
+    "领域", "任务", "应用", "上层", "待归类",
+}
 INCLUDES = {
     side: tuple(URIRef(f"{scheme}://schema.org/{side}Includes") for scheme in ("https", "http"))
     for side in ("domain", "range")
@@ -106,6 +109,8 @@ def elements(g):
                     label=first(RDFS.label, str(term).split("#")[-1].split("/")[-1]),
                     definition=first(RDFS.comment),
                     module=classified if classified in MODULES else "待归类",
+                    sourceName=first(WB.sourceName),
+                    relationType=first(WB.relationType),
                     domain=next(iter(domains), ""),
                     range=next(iter(ranges), ""),
                     parent=next(iter(parents), ""),

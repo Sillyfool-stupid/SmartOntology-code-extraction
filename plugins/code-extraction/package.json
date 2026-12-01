@@ -1,0 +1,12 @@
+{
+  "name": "@smart-ontology/code-extraction",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./index.js", "./client": "./client.js" },
+  "dsh": { "client": { "platform": "web", "inject": [
+    "@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-ui-layout",
+    "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-sidebar-right",
+    "@deepseek-ai/dsh-client-ui-workspace", "@deepseek-ai/dsh-api-session-controller"
+  ] } }
+}

@@ -268,3 +268,31 @@ test('a failed engine run retains diagnostics without including them in the poll
   detach()
   await runs.close()
 })
+
+test('local schema checkpoints survive merge failure and stay out of polling payloads', async t => {
+  const { store, id } = caseFixture(t)
+  const material = store.include(id, Buffer.from('source'), 'plan.txt').materials[0]
+  store.questions(id, { questions: '问题' }, true)
+  store.confirmInput(id, [material.id])
+  const runs = new Runs(store)
+  const detach = runs.register({ id: 'checkpoint-test', title: 'test', capabilities: ['ontology'], ready: () => true,
+    async run(input, signal, model, progress) {
+      progress({ id: 'packet-0', stage: 'local', status: 'running', text: '原文' })
+      progress({ id: 'packet-0', stage: 'local', status: 'success', text: '原文', ttl: 'local schema', elements: [] })
+      progress({ id: 'merge-before', stage: 'merge', status: 'running', ttl: 'union' })
+      throw new Error('合并超限')
+    } })
+  await runs.start(id, { engine: 'checkpoint-test', mode: 'ontology' })
+  await runs.active
+  const workspace = store.require(id)
+  assert.equal(workspace.runs[0].intermediates.length, 2)
+  assert.equal(workspace.runs[0].intermediates[0].ttl, 'local schema')
+  for (const view of [summarize(workspace), runs.review(id)]) {
+    assert.equal(view.runs[0].status, 'failed')
+    assert.equal(view.runs[0].intermediateCount, 2)
+    assert.equal(view.runs[0].intermediates, undefined)
+  }
+  assert.equal(workspace.schemaDraft, undefined)
+  detach()
+  await runs.close()
+})

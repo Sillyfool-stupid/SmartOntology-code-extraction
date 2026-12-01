@@ -1,0 +1,44 @@
+.ce-page,.ce-panel { --ce-line:color-mix(in srgb,currentColor 16%,transparent); --ce-wash:color-mix(in srgb,currentColor 5%,transparent); box-sizing:border-box; height:100%; min-height:0; overflow:auto; padding:1rem; font-family:inherit; }
+.ce-page { width:100%; padding:clamp(1rem,3vw,2.5rem); }
+.ce-page header,.ce-panel header { display:flex; justify-content:space-between; align-items:center; gap:.7rem; flex-wrap:wrap; }
+:is(.ce-page,.ce-panel) h1,:is(.ce-page,.ce-panel) h2 { margin:0; }
+:is(.ce-page,.ce-panel) h3 { margin:.2rem 0 .8rem; }
+:is(.ce-page,.ce-panel) p { line-height:1.65; }
+:is(.ce-page,.ce-panel) button { color:inherit; font:inherit; border:1px solid var(--ce-line); background:var(--ce-wash); border-radius:.45rem; padding:.5rem .7rem; cursor:pointer; }
+:is(.ce-page,.ce-panel) button:disabled { opacity:.5; cursor:default; }
+:is(.ce-page,.ce-panel) button:focus-visible,:is(.ce-page,.ce-panel) input:focus-visible,:is(.ce-page,.ce-panel) textarea:focus-visible { outline:2px solid #568ecb; outline-offset:2px; }
+:is(.ce-page,.ce-panel) .ce-primary { background:#2465a6; color:white; border-color:#2465a6; }
+:is(.ce-page,.ce-panel) nav { display:grid; grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); gap:.35rem; margin:1rem 0; }
+:is(.ce-page,.ce-panel) [aria-current="step"] { background:color-mix(in srgb,#70acf4 22%,transparent); border-color:#70acf4; font-weight:650; }
+:is(.ce-page,.ce-panel) label { display:flex; flex-direction:column; gap:.4rem; margin:.7rem 0; font-size:.9rem; }
+:is(.ce-page,.ce-panel) input:not([type=checkbox],[type=file]),:is(.ce-page,.ce-panel) textarea { width:100%; box-sizing:border-box; color:inherit; background:var(--ce-wash); border:1px solid var(--ce-line); border-radius:.4rem; padding:.6rem; font:inherit; }
+:is(.ce-page,.ce-panel) textarea { line-height:1.65; resize:vertical; }
+:is(.ce-page,.ce-panel) section { padding:1rem; border:1px solid var(--ce-line); border-radius:.65rem; margin:.9rem 0; }
+.ce-muted,:is(.ce-page,.ce-panel) small { opacity:.7; font-size:.82rem; }
+.ce-error { color:light-dark(#b42318,#ffaaa0); overflow-wrap:anywhere; }
+.ce-notice { background:color-mix(in srgb,#70acf4 12%,transparent); padding:.7rem; border-radius:.5rem; }
+.ce-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin:.8rem 0; }
+.ce-task-list,.ce-documents { padding:0; list-style:none; }
+.ce-task-list>li,.ce-documents>li { display:flex; justify-content:space-between; align-items:center; gap:.7rem; padding:.8rem 0; border-bottom:1px solid var(--ce-line); }
+.ce-task-list>li { padding:1.2rem; border:1px solid var(--ce-line); border-radius:.7rem; margin:.9rem 0; }
+.ce-documents label { flex:1; min-width:0; display:flex; flex-direction:row; align-items:center; margin:0; overflow-wrap:anywhere; }
+.ce-documents small { display:block; margin-top:.3rem; }
+.ce-path { overflow-wrap:anywhere; font-size:.85rem; }
+:is(.ce-page,.ce-panel) pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:.85rem; line-height:1.7; }
+:is(.ce-page,.ce-panel) details { margin:.8rem 0; }
+:is(.ce-page,.ce-panel) summary { cursor:pointer; overflow-wrap:anywhere; }
+.ce-source { padding:.8rem; border-bottom:1px solid var(--ce-line); }
+.ce-source strong { font-size:.8rem; overflow-wrap:anywhere; }
+.ce-review { max-width:1100px; margin:auto; }
+.ce-path-row { display:flex; align-items:center; gap:.5rem; }
+.ce-path-row input { flex:1; min-width:0; }
+.ce-path-row button { flex:none; white-space:nowrap; }
+.ce-directory-dialog { width:min(620px,calc(100vw - 2rem)); max-height:85vh; padding:0; border:1px solid #888; border-radius:.7rem; color:inherit; background:Canvas; }
+.ce-directory-dialog::backdrop { background:rgb(0 0 0 / .4); }
+.ce-directory-dialog .ce-panel { max-height:80vh; height:auto; }
+.ce-directory-list { list-style:none; padding:0; margin:.5rem 0; height:260px; overflow:auto; border:1px solid var(--ce-line); border-radius:.4rem; }
+.ce-directory-list li { padding:.2rem .4rem; }
+.ce-directory-list button { width:100%; text-align:left; }
+@media(max-width:600px) { .ce-task-list>li { flex-wrap:wrap; } .ce-panel { padding:.75rem; } }
+
+:is(.ce-page,.ce-panel) select { color:inherit; background:Canvas; border:1px solid var(--ce-line); border-radius:.4rem; padding:.6rem; font:inherit; }

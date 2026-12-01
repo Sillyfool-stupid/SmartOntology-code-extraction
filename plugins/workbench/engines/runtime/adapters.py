@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
@@ -36,6 +37,47 @@ class OntoCastError(ValueError):
     def __init__(self, message, diagnostics):
         super().__init__(message)
         self.diagnostics = diagnostics
+
+
+def stream_cast(cmd, home, env, records):
+    """Forward completed checkpoint lines while communicate drains CLI logs."""
+    progress = home / "intermediates.jsonl"
+    offset = 0
+    def forward():
+        nonlocal offset
+        if not progress.exists():
+            return
+        with progress.open(encoding="utf-8") as source:
+            source.seek(offset)
+            while True:
+                start = source.tell()
+                line = source.readline()
+                if not line.endswith("\n"):
+                    offset = start
+                    break
+                event = json.loads(line)
+                if event.get("stage") == "local":
+                    from .material_text import source_anchor
+                    event["anchors"] = [source_anchor(record) for record in records
+                                        if f"[{record['id']}]" in event.get("text", "")]
+                print(json.dumps({"progress": event}, ensure_ascii=False), flush=True)
+                offset = source.tell()
+
+    with subprocess.Popen(cmd, cwd=home, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, encoding="utf-8", errors="replace") as child:
+        deadline = time.monotonic() + 900
+        while True:
+            try:
+                stdout, stderr = child.communicate(timeout=0.5)
+                forward()
+                return subprocess.CompletedProcess(cmd, child.returncode, stdout, stderr)
+            except subprocess.TimeoutExpired:
+                forward()
+                if time.monotonic() >= deadline:
+                    child.kill()
+                    stdout, stderr = child.communicate()
+                    forward()
+                    raise subprocess.TimeoutExpired(cmd, 900, stdout, stderr)
 
 
 def cast_diagnostics(home, mode, proc, profile, preprocessing):
@@ -238,16 +280,7 @@ def run_cast(mode, records, questions, profile, seed="", iri="", goal="", main="
             "--keep-provenance",
         ]
         try:
-            proc = subprocess.run(
-                cmd,
-                cwd=temp,
-                env=env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=900,
-            )
+            proc = stream_cast(cmd, home, env, records)
         except subprocess.TimeoutExpired as exc:
             proc = subprocess.CompletedProcess(
                 cmd,

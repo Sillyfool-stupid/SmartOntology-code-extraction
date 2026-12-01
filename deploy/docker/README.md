@@ -29,6 +29,32 @@ ssh -N -L 13081:127.0.0.1:3081 user@server
 
 ## 从源码构建
 
+也可以直接使用 Compose 构建并启动。以下命令在项目根目录执行，适用于 Linux Docker Engine，或 Windows 上使用 Linux 容器的 Docker Desktop；宿主机无需安装项目的 Node.js 或 Python 依赖。
+
+```sh
+docker compose -f deploy/docker/compose.yaml -f deploy/docker/compose.build.yaml up -d --build --wait
+docker compose -f deploy/docker/compose.yaml ps
+docker compose -f deploy/docker/compose.yaml logs --tail=30 smart-ontology
+```
+
+Windows PowerShell 可直接执行上述单行命令。从日志中打开带启动令牌的访问链接。若部署到远程 Linux 服务器，使用上文介绍的 SSH 隧道访问。三个本体引擎随应用镜像安装，MinerU OCR 按下节另行启用。
+
+如果构建时 Docker Hub 认证连接超时，除在 Docker Desktop 配置代理外，也需要让当前 PowerShell 的构建客户端使用代理。例如代理在本机 7890 端口时，先执行，再运行构建命令：
+
+```powershell
+$env:HTTP_PROXY = 'http://127.0.0.1:7890'
+$env:HTTPS_PROXY = 'http://127.0.0.1:7890'
+$env:NO_PROXY = 'localhost,127.0.0.1,::1'
+```
+
+停止服务并保留数据：
+
+```sh
+docker compose -f deploy/docker/compose.yaml down
+```
+
+也可按原有方式分别构建和启动：
+
 在 Smart-Ontology 根目录执行。
 
 ```sh
@@ -51,3 +77,40 @@ docker compose -f deploy/docker/compose.yaml -f deploy/docker/compose.mineru.yam
 ```
 
 首次下载模型需要访问模型源。加载完成后，扫描件和插图在该 MinerU 服务内识别。PDF 使用 `basic` 解析页面，插图直接使用 MinerU 的文字检测与识别模型，让流程图中的标签也能进入材料预览。已有私有 MinerU 服务时，可直接在原 Compose 的 `.env` 设置 `SMART_ONTOLOGY_MINERU_URL` 指向容器可访问的 File Parse 包装服务。标准 File Parse 包装服务会通过 `flash` 识别插图。 [MinerU 模型层级](https://opendatalab.github.io/MinerU/usage/tiers/) · [File Parse 接口](https://opendatalab.github.io/MinerU/usage/file_parse/)
+
+
+### 代码仓路径与目录浏览
+
+服务将主机代码仓目录只读挂载到 `/host/repos`。默认挂载仓库的父目录，可在 `deploy/docker/.env` 配置绝对主机目录：
+
+```dotenv
+SMART_ONTOLOGY_HOST_REPOSITORIES_PATH=D:/repos
+```
+
+修改挂载配置后重新创建容器：
+
+```powershell
+docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml -f deploy/docker/compose.build.yaml up -d --no-build smart-ontology
+```
+
+配置后支持直接输入 `D:\repos\项目名`，服务会映射成 `/host/repos/项目名`；也可点击路径右侧「浏览」弹窗选择。其他盘符或目录需要调整挂载配置，浏览器无法直接向容器传递任意本机文件路径。未配置主机前缀时使用 `/host/repos/项目名`。此配置文件不提交到 Git。
+
+
+### Joern 代码本体引擎
+
+将 Linux x86_64 的 Joern 解压到工具目录，并准备该版本支持的 Linux Java 运行时。本机布局：
+
+```text
+D:/tools/joern-linux/joern-cli/joern
+D:/tools/joern-linux/jdk/bin/java
+```
+
+`deploy/docker/.env` 配置 `SMART_ONTOLOGY_CODE_ENGINES_PATH=D:/tools/joern-linux`。使用下列命令保留原服务/数据卷并添加只读工具挂载：
+
+```powershell
+docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml -f deploy/docker/compose.build.yaml -f deploy/docker/compose.joern.yaml up -d --no-build smart-ontology
+```
+
+容器内 `JOERN_HOME=/opt/code-engines/joern-cli`、`JAVA_HOME=/opt/code-engines/jdk`。引擎工作目录和本体结果写入现有数据卷，输入代码仓和工具目录保持只读。跨系统解压后检查启动脚本可执行权限。新机器需按实际工具位置设置本机环境文件，不提交大型工具包。
+
+当前界面支持 C/C++、Java、JavaScript/TypeScript、Python 前端与 AST/CFG/CPG 视图；本轮真实 Joern 验收以 C 为基线，其他语言仍需用实际项目验证前端兼容性。没有图邻接的源码片段仍会纳入证据包，结构解析完整性和业务语义质量需分别核对。

@@ -132,19 +132,20 @@ window.__ModuleLoader__.load({
       return [saved ?? next.stage, next]
     }
 
-    function WorkflowTabs({ prefix, stage, onChange, disabled }) {
+    function WorkflowTabs({ prefix, stage, onChange, disabled, code=false }) {
+      const stages=code?[['setup','1 新建任务'],['materials','2 提供材料'],['documents','3 文档与提示词'],['runs','4 本体运行'],['schema','5 Schema 审阅'],['quality','6 语义覆盖与质量'],['facts','7 实例抽取']]:workflowStages
       function onKeyDown(event, index) {
-        const last = workflowStages.length - 1
+        const last = stages.length - 1
         const next = { ArrowRight: index === last ? 0 : index + 1, ArrowLeft: index === 0 ? last : index - 1,
           Home: 0, End: last }[event.key]
         if (disabled || next === undefined) return
         event.preventDefault()
-        const id = workflowStages[next][0]
+        const id = stages[next][0]
         onChange(id)
         document.getElementById(`${prefix}-${id}`)?.focus()
       }
-      return h('div', { className: 'so-workflow-tabs', role: 'tablist', 'aria-label': '本体构建流程' },
-        workflowStages.map(([id, label], index) => button(label, () => onChange(id), {
+      return h('div', { className: `so-workflow-tabs${code?' so-code-workflow-tabs':''}`, role: 'tablist', 'aria-label': '本体构建流程' },
+        stages.map(([id, label], index) => button(label, () => onChange(id), {
           key: id, role: 'tab', id: `${prefix}-${id}`, 'aria-controls': `${prefix}-view`, 'aria-selected': stage === id,
           tabIndex: stage === id ? 0 : -1, disabled, onKeyDown: event => onKeyDown(event, index),
         })))
@@ -172,6 +173,7 @@ window.__ModuleLoader__.load({
             c.materials.filter(material => run.snapshot.materials.includes(material.id))
               .map(material => h('li', { key: material.id }, material.name)))),
           run.status === 'failed' && h('p', { className: 'so-error' }, run.error),
+          isSchema && h(RunIntermediates, { run, session, c }),
           run.hasDiagnostics && h('a', {
             href: `${api}/run-diagnostics?${new URLSearchParams({ session, run: run.id })}`, target: '_blank', rel: 'noreferrer',
           }, '查看运行诊断'),
@@ -203,6 +205,71 @@ window.__ModuleLoader__.load({
         runs.length > 0 && h('ul', { className: 'so-run-list', 'aria-label': '最近一次运行' }, runRow(runs[0])),
         runs.length > 1 && h('details', null, h('summary', null, `历史运行 · ${number(runs.length - 1)} 次`),
           h('ul', { className: 'so-run-list' }, runs.slice(1).map(runRow))))
+    }
+
+    function RunIntermediates({ run, session, c }) {
+      const [open, setOpen] = useState(false)
+      const [data, setData] = useState(null)
+      const [error, setError] = useState('')
+      const [selectedId, setSelectedId] = useState('')
+      const [elementId, setElementId] = useState('')
+      useEffect(() => {
+        if (!open) return
+        const controller = new AbortController()
+        let timer
+        async function load() {
+          try {
+            const result = await request(`/run-intermediates?${new URLSearchParams({ session, run: run.id })}`, undefined, controller.signal)
+            if (controller.signal.aborted) return
+            setData(result)
+            setError('')
+            if (['running', 'queued'].includes(result.status)) timer = setTimeout(load, 2000)
+          } catch (problem) { if (!controller.signal.aborted) setError(problem.message) }
+        }
+        load()
+        return () => { controller.abort(); clearTimeout(timer) }
+      }, [open, run.id, run.status, session])
+      const items = data?.items ?? []
+      const item = items.find(item => item.id === selectedId) ?? items[0]
+      const elements = item?.elements ?? []
+      const graph = useMemo(() => classGraph(elements), [item])
+      const selected = elements.find(element => element.id === elementId)
+      const label = item => item.title ?? `证据包 ${Number(item.index) + 1} · 局部 Schema`
+      const status = value => ({ running: '执行中', success: '已完成', succeeded: '已完成', failed: '失败' }[value] ?? value)
+      return h('details', { className: 'so-intermediates', open, onToggle: event => setOpen(event.currentTarget.open) },
+        h('summary', null, `查看中间产物与合并过程 · ${number(run.intermediateCount ?? 0)} 项`),
+        h('p', { className: 'so-muted' }, '证据包局部抽取 → 汇集局部图 → 分批合并决策 → 应用决策。每批只带相关术语、邻居和证据；完整图由程序保存。'),
+        error && h('p', { role: 'alert', className: 'so-error' }, error),
+        !data && !error && h('p', { role: 'status' }, '正在读取中间产物…'),
+        data && !items.length && h('p', { className: 'so-muted' }, ['queued', 'running'].includes(data.status)
+          ? '等待首个证据包。局部抽取开始后会自动显示。' : '这次运行未保存中间产物。更新后的 OntoCast 运行会保留检查点，历史运行无法补回。'),
+        item && h('div', null,
+          h('label', null, '选择证据包或合并阶段', h('select', { value: item.id, onChange: event => { setSelectedId(event.target.value); setElementId('') } },
+            items.map(item => h('option', { key: item.id, value: item.id }, `${label(item)} · ${status(item.status)}`)))),
+          h('p', { role: 'status' }, `${label(item)} · ${status(item.status)}${item.triples !== undefined ? ` · ${number(item.triples)} 条三元组 · ${number(elements.length)} 个元素` : ''}`),
+          item.error && h('p', { className: 'so-error' }, item.error),
+          item.text && h('details', null, h('summary', null, '证据包原文与来源'), h('pre', { className: 'so-intermediate-text' }, item.text),
+            (item.anchors ?? []).map(anchor => {
+              const material = c.materials.find(material => material.id === anchor.materialId)
+              return material && h('p', { key: anchor.id }, h('a', {
+                href: `${materialHref(c.id, material)}${anchor.page ? `#page=${anchor.page}` : ''}`, target: '_blank', rel: 'noreferrer',
+              }, `${material.name} · ${anchor.locator}`))
+            })),
+          item.context && h('details', null, h('summary', null, `本批合并上下文 · 输入上限 ${number(item.inputLimit)} tokens`),
+            h('p', null, '包含本批术语的定义、结构邻居和证据摘录。未附带全局术语目录。Token 数为估算，超限请求会在发送前被拦截。'),
+            h('pre', { className: 'so-intermediate-text' }, item.context)),
+          item.actions && h('details', { open: true }, h('summary', null, `${item.id === 'merge-applied-decisions' ? '最终生效决策' : '模型合并决策'} · ${number(item.actions.length)} 条`),
+            h('pre', { className: 'so-intermediate-text' }, JSON.stringify(item.actions, null, 2))),
+          item.ignored?.length > 0 && h('details', null, h('summary', null, '被引擎拒绝的决策及原因'),
+            h('pre', { className: 'so-intermediate-text' }, JSON.stringify(item.ignored, null, 2))),
+          item.metrics && h('details', null, h('summary', null, '合并统计'), h('pre', { className: 'so-intermediate-text' }, JSON.stringify(item.metrics, null, 2))),
+          elements.length > 0 && h('div', { className: 'so-intermediate-schema' },
+            h(OntologyGraph, { graph, session: `${session}:${run.id}:${item.id}`, selected: elementId,
+              onSelect: node => setElementId(node.id), locked: true }),
+            h('label', null, '元素明细', h('select', { value: selected?.id ?? '', onChange: event => setElementId(event.target.value) },
+              h('option', { value: '' }, '选择类、关系、属性或约束'), elements.map(element => h('option', { key: schemaElementKey(element), value: element.id }, `${schemaTypeLabel(element.kind)} · ${element.label}`)))),
+            selected && h('pre', { className: 'so-intermediate-text' }, JSON.stringify(selected, null, 2))),
+          item.ttl && h('details', null, h('summary', null, '原始 Schema · Turtle'), h('pre', { className: 'so-intermediate-text' }, item.ttl))))
     }
 
     function MaterialPreview({ c, session }) {
@@ -1569,7 +1636,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'so-actions' }, ['ttl', 'owl'].map(format => download(format, item.id)))))))
     }
 
-    function Review({ ctx, session }) {
+    function Review({ ctx, session, code=false }) {
       const [data, setData] = useState(null)
       const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
@@ -1594,8 +1661,15 @@ window.__ModuleLoader__.load({
         return () => { abort.abort(); clearInterval(interval) }
       }, [session])
       const c = data?.case
-      const [stage, next] = useWorkflowStage(session, c)
-      const go = id => chooseStage(session, id)
+      const [selectedStage, next] = useWorkflowStage(session, c)
+      const stage = code&&!['schema','quality','facts'].includes(selectedStage)?(c?.schemas.length?'facts':'schema'):selectedStage
+      const go = id => {
+        if(code&&['setup','materials','documents','runs'].includes(id)){
+          window.dispatchEvent(new CustomEvent('smart-ontology:code-step',{detail:{step:{setup:1,materials:2,documents:3,runs:4}[id]}}))
+          return
+        }
+        chooseStage(session,id)
+      }
       const prefix = `so-review-flow-${session}`
       useEffect(() => {
         setVisited(prior => prior.has(stage) ? prior : new Set([...prior, stage]))
@@ -1743,6 +1817,7 @@ window.__ModuleLoader__.load({
           error && !editor && fullscreen && h('p', { role: 'alert', className: 'so-error' }, error),
           h('div', { className: 'so-schema-content' },
             schemaView,
+            code && candidate?.result && h('details',null,h('summary',null,'代码抽取待核查与冲突'),h('p',{className:'so-muted'},'自动抽取结果尚需人工语义确认。'),h('ul',null,[...(candidate.result.unresolved??[]),...(candidate.result.conflicts??[])].map((item,index)=>h('li',{key:index},item.text)))),
             h('label', { className: 'so-import' }, '导入已发布的 Schema ',
               h('input', { type: 'file', accept: '.owl,.ttl', disabled: locked, onChange: importSchema })),
             c.runs.some(run => run.mode === 'ontology' && run.status === 'succeeded' && run.id !== draft?.runId) &&
@@ -1796,16 +1871,16 @@ window.__ModuleLoader__.load({
         }), c.input && button('前往本体运行', () => go('runs'))))
 
       return h('main', { className: 'so-page so-review-page', ref: reviewPage },
-        h('header', null, h('div', null, h('p', { className: 'so-muted' }, c?.title), h('h1', null, '案例审阅')),
-          button('返回对话', () => ctx.layout.selectPanel(null), { disabled: !!editor || !!edit })),
-        c && h(WorkflowTabs, { prefix, stage, onChange: go, disabled: locked }),
+        h('header', null, h('div', null, h('p', { className: 'so-muted' }, c?.title), h('h1', null, code?'代码本体审阅':'案例审阅')),
+          button(code?'返回代码提取':'返回对话', () => ctx.layout.selectPanel(code?'smart-ontology.code-extraction-review':null), { disabled: !!editor || !!edit })),
+        c && h(WorkflowTabs, { prefix, stage, onChange: go, disabled: locked, code }),
         c && !fullscreen && h('p', { className: 'so-review-next so-muted' },
-          next.label === '已验收' ? '已验收' : `下一步 · ${next.label}`),
+          code && next.stage === 'diagnosis' ? '实例抽取与审阅已完成，可返回检查 Schema 或质量报告。' : next.label === '已验收' ? '已验收' : `下一步 · ${next.label}`),
         error && !editor && !fullscreen && h('p', { role: 'alert', className: 'so-error' }, error),
         c && h('div', { className: 'so-review-flow-pane', role: 'tabpanel', id: `${prefix}-view`, 'aria-labelledby': `${prefix}-${stage}` },
           stage === 'inputs' && inputs,
           stage === 'schema' && schemaReview,
-          (stage === 'runs' || visited.has('runs')) && h('div', { className: 'so-stage-pane', hidden: stage !== 'runs' },
+          (!code && (stage === 'runs' || visited.has('runs'))) && h('div', { className: 'so-stage-pane', hidden: stage !== 'runs' },
             h(RunStage, { c, data, mode: 'ontology', session, act, busy }),
             c.schemaDraft && button('审阅候选 Schema', () => go('schema'), { disabled: busy }),
             h(CompareReview, { c, busy: locked, act, mode: 'ontology', session })),
@@ -1821,7 +1896,7 @@ window.__ModuleLoader__.load({
           (stage === 'facts' || visited.has('facts')) && h('div', { className: 'so-stage-pane', hidden: stage !== 'facts' },
             h(RunStage, { c, data, mode: 'facts', session, act, busy }),
             reviewedBatches.length > 0 && h(InstanceReview, { c, batches: reviewedBatches, session, active: stage === 'facts', busy, act }),
-            reviewedBatches.some(run => run.factsAccepted) && button('前往诊断与验收', () => go('diagnosis'), { disabled: busy }),
+            !code && reviewedBatches.some(run => run.factsAccepted) && button('前往诊断与验收', () => go('diagnosis'), { disabled: busy }),
             h(CompareReview, { c, busy: locked, act, mode: 'facts', session })),
           (stage === 'diagnosis' || visited.has('diagnosis')) && h('div', { className: 'so-stage-pane', hidden: stage !== 'diagnosis' },
             !reviewedBatches.some(run => run.factsAccepted) && h('p', { className: 'so-muted' }, '可先填写验收草稿。运行正式诊断前需完成实例审阅并确认判据。'),
@@ -1855,6 +1930,8 @@ window.__ModuleLoader__.load({
           const session = useSession()
           return h(Review, { key: session, ctx, session })
         })
+        ctx.effect(()=>{const open=event=>{const {session,stage}=event.detail??{};if(!session)return;chooseStage(session,['schema','quality','facts'].includes(stage)?stage:'schema');ctx.layout.closeRightbar();ctx.layout.selectPanel('smart-ontology.code-schema-review')};window.addEventListener('smart-ontology:code-review',open);return()=>window.removeEventListener('smart-ontology:code-review',open)})
+        register('main',{key:'smart-ontology.code-schema-review'},()=>{const active=useSession();const [target,setTarget]=useState(null);useEffect(()=>{const abort=new AbortController();fetch(`api/smart-ontology/code-extractions?${new URLSearchParams({session:active})}`,{signal:abort.signal}).then(readJson).then(data=>setTarget(data.task?.ontology?.session)).catch(()=>{});return()=>abort.abort()},[active]);return target?h(Review,{key:target,ctx,session:target,code:true}):h('p',null,'正在读取代码本体…')})
         register('sidebar.panellist', { id: casePanel, label: () => '案例', order: 10 }, () =>
           h('span', { 'aria-hidden': true, className: 'so-sidebar-icon' }, '▤'))
       },

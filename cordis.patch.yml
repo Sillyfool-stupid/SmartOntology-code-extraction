@@ -5,6 +5,8 @@
       name: ./plugins/brand/index.js
     - id: smart-ontology-workbench
       name: ./plugins/workbench/index.js
+    - id: smart-ontology-code-extraction
+      name: ./plugins/code-extraction/index.js
 - id: system-prompt
   config:
     personaPrefix: >-

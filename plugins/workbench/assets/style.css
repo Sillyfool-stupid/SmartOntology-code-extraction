@@ -23,6 +23,7 @@
   background: var(--so-wash);
 }
 .so-case-panel .so-workflow-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.so-code-workflow-tabs { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
 .so-workflow-tabs [role="tab"] { min-height: 2.2rem; padding: .35rem .25rem; border-color: transparent; font-size: .78rem; overflow-wrap: anywhere; }
 .so-workflow-tabs [aria-selected="true"] {
   color: light-dark(#154f8b, #a8d2ff);
@@ -317,3 +318,9 @@
 @media (max-width: 740px) {
   .so-schema-workspace[data-fullscreen] .so-graph-inspector { position: absolute; inset: auto .4rem .4rem; width: auto; max-height: 48%; }
 }
+.so-intermediates { margin-block: .7rem; min-width: 0; }
+.so-intermediates > summary { cursor: pointer; }
+.so-intermediates select { max-width: 100%; }
+.so-intermediate-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; font-size: .82rem; }
+.so-intermediate-schema { margin-block: .7rem; }
+.so-intermediate-schema .so-graph { min-height: 22rem; }

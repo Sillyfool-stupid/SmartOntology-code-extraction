@@ -30,7 +30,11 @@ def finish_candidate(result, records, questions, profile, plan):
     from schema_typing import review_typing
 
     graph = semantic.graph(result["ttl"])
+    print(json.dumps({"progress": dict(id="candidate-before-typing", stage="merge", status="success",
+          title="合并导出 · 类型复核前", ttl=result["ttl"], elements=semantic.elements(graph), triples=len(graph))}, ensure_ascii=False), flush=True)
     plan["bindings"] = review_typing(graph, records, questions, profile, plan["entries"])
+    print(json.dumps({"progress": dict(id="candidate-final", stage="merge", status="success",
+          title="最终候选 · 类型复核后", ttl=graph.serialize(format="turtle"), elements=semantic.elements(graph), triples=len(graph))}, ensure_ascii=False), flush=True)
     return dict(result, ttl=graph.serialize(format="turtle"), elements=semantic.elements(graph), semanticProfile=plan)
 
 

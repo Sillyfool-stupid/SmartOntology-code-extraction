@@ -14,10 +14,16 @@ services:
       SMART_ONTOLOGY_MINERU_TIER: ${SMART_ONTOLOGY_MINERU_TIER:-basic}
       SMART_ONTOLOGY_MINERU_REVISION: ${SMART_ONTOLOGY_MINERU_REVISION:-4.2.3}
       SMART_ONTOLOGY_MINERU_TOKEN: ${SMART_ONTOLOGY_MINERU_TOKEN:-}
+      SMART_ONTOLOGY_HOST_REPOSITORIES_PATH: ${SMART_ONTOLOGY_HOST_REPOSITORIES_PATH:-}
+      SMART_ONTOLOGY_REPOSITORIES_MOUNT: /host/repos
     ports:
       - "127.0.0.1:${SMART_ONTOLOGY_PORT:-3081}:3081"
     volumes:
       - data:/var/lib/smart-ontology
+      - type: bind
+        source: ${SMART_ONTOLOGY_HOST_REPOSITORIES_PATH:-../../..}
+        target: /host/repos
+        read_only: true
 
 volumes:
   data:

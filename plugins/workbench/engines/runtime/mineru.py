@@ -1,6 +1,5 @@
 """Client for the MinerU v1 file-parse service and its structured ZIP output."""
 from contextlib import contextmanager
-from fcntl import flock, LOCK_EX
 from hashlib import sha256
 from html.parser import HTMLParser
 from io import BytesIO
@@ -14,6 +13,17 @@ from time import monotonic, sleep
 from urllib.parse import urlsplit
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
+
+try:
+    from fcntl import flock, LOCK_EX
+except ImportError:  # Windows uses a byte-range lock, released when the file closes.
+    import msvcrt
+
+    LOCK_EX = msvcrt.LK_LOCK
+
+    def flock(file, mode):
+        file.seek(0)
+        msvcrt.locking(file.fileno(), mode, 1)
 
 import httpx
 

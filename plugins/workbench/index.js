@@ -7,6 +7,7 @@ import { Diagnosis } from './diagnosis.js'
 import { Comparison } from './comparison.js'
 import { SemanticAssets } from './semantic_assets.js'
 import { createModelService } from './models.js'
+import { assertWorkspaceSession } from './workspace-links.js'
 import { describeAttachments, filesIn, materialUpload, readLocalBatch, readSessionBatch } from './materials.js'
 
 export const inject = ['connection', 'sessions', 'sessionController', 'attachments', 'tools', 'agentDefaultModel', 'llm', 'settings', 'credentials']
@@ -23,6 +24,7 @@ export function apply(ctx) {
   const models = createModelService(ctx)
   const runs = new Runs(store, models)
   ctx.provide('smartOntologyEngines', { register: adapter => runs.register(adapter) })
+  ctx.provide('smartOntologyCode', { store, runs })
   const diagnosis = new Diagnosis(store, models)
   const comparison = new Comparison(store, runs)
   const assets = new SemanticAssets(store, runs, models)
@@ -46,10 +48,12 @@ export function apply(ctx) {
     switch (input.action) {
       case 'create':
         await sessionExists(session, signal)
+        assertWorkspaceSession(process.env.SMART_ONTOLOGY_DATA ?? join(process.env.DSH_HOME ?? '.dsh', 'smart-ontology'), session, 'case')
         return store.create(session, input)
       case 'link': {
         const target = store.require(input.caseId)
         await sessionExists(session, signal)
+        assertWorkspaceSession(process.env.SMART_ONTOLOGY_DATA ?? join(process.env.DSH_HOME ?? '.dsh', 'smart-ontology'), session, 'case')
         return store.link(target.id, session)
       }
       case 'open': {
@@ -103,12 +107,12 @@ export function apply(ctx) {
         const query = new URL(request.url).searchParams
         if (request.method === 'GET') {
           const session = query.get('session')
-          if (!session) return json({ cases: store.list() })
+          if (!session) return json({ cases: store.list().filter(row => store.require(row.id).source !== 'code') })
           const value = store.fromSession(session)
           const attachments = describeAttachments(filesIn(ctx.sessions.get(session)), value?.materials)
           const model = await models.status()
           return json({ case: query.has('review') && value ? runs.review(value.id) : summarize(value),
-            draft: store.draft(session), attachments, materialUpload, model, engines: runs.inventory(model), defaults: runs.defaults() })
+            draft: store.draft(session), attachments, materialUpload, model, engines: runs.inventory(model).filter(engine => value?.source === 'code' ? engine.id === 'joern-code' : engine.id !== 'joern-code').map(engine => value?.source === 'code' ? { ...engine, title: `joern-${value.codeView ?? 'cpg'}` } : engine), defaults: value?.source === 'code' ? { ontology: 'joern-code', facts: 'joern-code' } : runs.defaults() })
         }
         if (!request.headers.get('Content-Type')?.startsWith('application/json')) return json({ error: '请求必须为 JSON' }, 415)
         const input = await request.json().catch(() => null)
@@ -138,6 +142,23 @@ export function apply(ctx) {
         if (request.signal.aborted) return json({ error: '上传已取消' }, 400)
         console.error('Smart-Ontology material upload failed:', error)
         return json({ error: '文档纳入失败，请查看服务日志' }, 500)
+      }
+    },
+  })
+
+  ctx.connection.fetch.register({
+    path: `${api}/run-intermediates`, methods: ['GET'], requestBody: 'buffered',
+    async fetch(request) {
+      try {
+        const params = new URL(request.url).searchParams
+        const value = store.fromSession(identity(params.get('session')))
+        const run = value?.runs.find(item => item.id === identity(params.get('run')))
+        if (!run) return json({ error: '找不到这次运行' }, 404)
+        return json({ status: run.status, items: run.intermediates ?? [] })
+      } catch (error) {
+        if (error instanceof CaseError) return json({ error: error.message }, error.status)
+        console.error('Smart-Ontology intermediates lookup failed:', error)
+        return json({ error: '无法读取中间产物' }, 500)
       }
     },
   })

@@ -12,6 +12,10 @@ export const inject = ['connection', 'sessions', 'sessionController', 'agentDefa
 const api = '/api/smart-ontology/code-extractions'
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
 const json = data => Response.json(data, { headers })
+const timeoutMs = (name, fallback) => {
+  const value = Number(process.env[name])
+  return Number.isSafeInteger(value) && value >= 1000 ? value : fallback
+}
 
 async function readUploads(request) {
   const max = 65 * 1024 ** 2
@@ -114,7 +118,11 @@ export function apply(ctx) {
     const target = input.target
     if (!['document', 'ontology'].includes(target)) throw new CaseError('测试用途无效')
     const selection = Object.hasOwn(input, 'selection') ? input.selection : service.modelRouting()[target]
-    return json(await models.test(selection, { signal: request.signal, stream: target === 'document' }))
+    return json(await models.test(selection, {
+      signal: request.signal,
+      stream: target === 'document',
+      timeoutMs: timeoutMs('SMART_ONTOLOGY_MODEL_TEST_TIMEOUT_MS', 60000),
+    }))
   }) })
   ctx.connection.fetch.register({ path: `${api}/engine`, methods: ['GET'], requestBody: 'buffered', fetch: safe(async () => json(await joernStatus())) })
   ctx.connection.fetch.register({ path: `${api}/schema.ttl`, methods: ['GET'], requestBody: 'buffered', fetch: safe(async request => {

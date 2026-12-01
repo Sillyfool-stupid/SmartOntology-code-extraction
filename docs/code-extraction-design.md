@@ -177,6 +177,8 @@
 
 代码抽取增加独立的模型路由，只保存 DSH 已配置的 Provider 与模型 ID，不复制 Base URL 或 API Key。文档事实抽取和本体抽取可分别选择模型，未配置时回退到 DSH 默认模型；运行记录和缓存指纹保留实际模型来源、Provider 与模型 ID。页面提供按用途测试连接的入口，由后端使用实际 JSON 请求验证认证、模型名、流式/非流式响应和 JSON 输出。
 
+模型请求超时按用途独立配置：`SMART_ONTOLOGY_DOCUMENT_TIMEOUT_MS` 默认 600000 毫秒，`SMART_ONTOLOGY_ONTOLOGY_TIMEOUT_MS` 默认 600000 毫秒，`SMART_ONTOLOGY_MODEL_TEST_TIMEOUT_MS` 默认 60000 毫秒。超时意味着请求可能已经被远端接收，系统不会自动重放，用户应先核对模型服务状态，再决定是否手动重试。
+
 拟定接口：
 
 | 接口 | 用途 |

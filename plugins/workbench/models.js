@@ -113,7 +113,7 @@ export function createModelService(ctx) {
       { probe: 'connectivity' }, options.signal, model,
       {
         maxTokens: 64,
-        timeoutMs: options.timeoutMs ?? 20000,
+        timeoutMs: options.timeoutMs ?? 60000,
         stream: options.stream !== false,
         ...(/^deepseek-v4/i.test(model.model) ? { thinking: { type: 'disabled' } } : {}),
       },

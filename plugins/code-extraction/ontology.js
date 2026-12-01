@@ -21,6 +21,11 @@ const rdfType='http://www.w3.org/1999/02/22-rdf-syntax-ns#type'
 const prompt=name=>readFileSync(new URL(`./prompts/${name}.txt`,import.meta.url),'utf8')
 const save=(path,data)=>{const tmp=path+'.pending';writeFileSync(tmp,JSON.stringify(data));renameSync(tmp,path)}
 const bytes=value=>Buffer.byteLength(typeof value==='string'?value:JSON.stringify(value))
+const timeoutLabel=ms=>ms>=60000&&ms%60000===0?`${ms/60000} 分钟`:`${ms} 毫秒`
+const ontologyTimeoutMs=()=>{
+  const configured=Number(process.env.SMART_ONTOLOGY_ONTOLOGY_TIMEOUT_MS)
+  return Number.isSafeInteger(configured)&&configured>=60000?configured:600000
+}
 const canonicalId=id=>{if(typeof id!=='string'||!/^(?:urn:code-ontology:concept:)?[A-Za-z][A-Za-z0-9_-]{0,159}$/.test(id))throw new CaseError('模型返回无效概念 ID',502);return id.startsWith(base)?id:base+id}
 const modules=new Set(['domain','task','application','upper','unclassified'])
 const moduleAliases={'领域':'domain','任务':'task','应用':'application','上层':'upper','待归类':'unclassified'}
@@ -232,12 +237,13 @@ export class CodeOntology {
     const messages=[{role:'system',content:system},{role:'user',content:JSON.stringify(data)}]
     // UTF-8 bytes bound token consumption conservatively when no matching tokenizer is available.
     if(bytes(messages)>config.inputBudget)throw Object.assign(new Error('当前证据包超过输入预算'),{split:true})
-    const timeout=AbortSignal.timeout(180000)
+    const timeoutMs=config.timeoutMs??ontologyTimeoutMs()
+    const timeout=AbortSignal.timeout(timeoutMs)
     const startedAt=new Date().toISOString(),startedMs=Date.now()
     let response
     const thinking=options.thinking??(/^deepseek-v4/i.test(model.model)?{type:'disabled'}:null)
     try {response=await modelFetch(`${model.url}/chat/completions`,{method:'POST',redirect:'error',signal:AbortSignal.any([signal,timeout]),headers:{'Content-Type':'application/json',...(model.key&&{Authorization:`Bearer ${model.key}`})},body:JSON.stringify({model:model.model,messages,temperature:0.1,max_tokens:config.outputTokens,...(thinking&&{thinking})})})}
-    catch(error){if(timeout.aborted&&!signal.aborted)throw new CaseError('模型请求超时，远端执行状态未知；请核对服务状态后手动重试',504);throw error}
+    catch(error){if(timeout.aborted&&!signal.aborted)throw new CaseError(`模型请求超时（${timeoutLabel(timeoutMs)}），远端执行状态未知；请核对服务状态后手动重试`,504);throw error}
     if(!response.ok)throw new CaseError(`模型请求失败（HTTP ${response.status}）`,502)
     const raw=await response.text()
     if(config.traceDirectory){

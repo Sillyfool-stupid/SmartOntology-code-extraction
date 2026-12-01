@@ -56,6 +56,18 @@ test('model budget rejects an oversized request before any network call',async t
   await assert.rejects(f.ontology.request('s'.repeat(2000),{},new AbortController().signal,f.model,{inputBudget:1000,outputTokens:1000}),/预算/)
 })
 
+test('ontology model timeout is configurable and reports the actual limit',async t=>{
+  const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original})
+  globalThis.fetch=async(_url,options)=>new Promise((_resolve,reject)=>{
+    options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true})
+  })
+  const f=fixture(t,async()=>{})
+  await assert.rejects(
+    f.ontology.request('system',{},new AbortController().signal,f.model,{inputBudget:16000,outputTokens:1024,timeoutMs:20}),
+    /20 毫秒/,
+  )
+})
+
 test('field ranges distinguish C/XSD scalars, same-batch classes and unknown types',async t=>{
   const f=fixture(t,async(_system,data)=>({items:[
     {id:'Container',kind:'class',label:'容器',definition:'源码结构',evidence:[data.evidence.id],quote:'Order'},

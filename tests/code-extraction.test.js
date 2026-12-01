@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { ExtractionService, mergeDocumentFacts, renderDocumentPrompt } from '../plugins/code-extraction/service.js'
+import { buildDocumentCandidates, mergeDocumentCandidates, renderCandidateTurtle } from '../plugins/code-extraction/candidates.js'
 import { validateRepository, scanRepository } from '../plugins/code-extraction/repository.js'
 import { CaseStore } from '../plugins/workbench/store.js'
 import { assertWorkspaceSession } from '../plugins/workbench/workspace-links.js'
@@ -164,7 +165,7 @@ test('document generation splits a length-limited batch and preserves every sour
   await f.service.confirm(f.id,{version:task.version})
   task=await waitFor(f.service,f.id,t=>t.runs.at(-1).status==='draft_ready')
   assert.ok(calls>2)
-  assert.match(task.prompts.at(-1).text,/Facts:/)
+  assert.match(task.prompts.at(-1).text,/High-level design:/)
 })
 
 test('document fact extraction uses English instructions and deterministic prompt rendering',async t=>{
@@ -205,6 +206,25 @@ test('a non-English fact batch is retried once before generation continues',asyn
   task=await waitFor(f.service,f.id,t=>t.runs.at(-1).status==='draft_ready')
   assert.equal(calls,2)
   assert.doesNotMatch(task.prompts.at(-1).text,/中文/)
+})
+
+test('high-relevance document facts become provisional TTL candidates and merge into code Schema',()=>{
+  const facts=[
+    {type:'entity',subject:'Order',predicate:'',object:'',statement:'Order is a business entity.',tags:['order'],evidence:['doc:1'],confidence:'high',ontologyRelevance:'high',ontologyRole:'class'},
+    {type:'relation',subject:'Order',predicate:'contains',object:'Payment',statement:'Order contains Payment.',tags:['order','payment'],evidence:['doc:1'],confidence:'high',ontologyRelevance:'high',ontologyRole:'relation'},
+  ]
+  const candidates=buildDocumentCandidates(facts)
+  assert.ok(candidates.some(item=>item.kind==='class'&&item.label==='Order'))
+  assert.ok(candidates.some(item=>item.kind==='relation'&&item.relationType==='contains'))
+  const ttl=renderCandidateTurtle(candidates)
+  assert.match(ttl,/wb:verificationStatus "unverified"/)
+  const merged=mergeDocumentCandidates([
+    {id:'urn:code-ontology:concept:Order',kind:'class',label:'Order',definition:'Code order',module:'domain',evidence:['code:1']},
+    {id:'urn:code-ontology:concept:Payment',kind:'class',label:'Payment',definition:'Code payment',module:'domain',evidence:['code:1']},
+  ],candidates)
+  assert.equal(merged.items.filter(item=>item.kind==='class').length,2)
+  assert.ok(merged.items.some(item=>item.kind==='relation'&&item.domain.endsWith(':Order')&&item.range.endsWith(':Payment')))
+  assert.ok(merged.items.find(item=>item.id.endsWith(':Order')).evidence.includes('doc:1'))
 })
 
 test('case and extraction sessions remain exclusive while unrelated cases work normally',async t=>{

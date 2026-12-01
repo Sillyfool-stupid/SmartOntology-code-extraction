@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { StringDecoder } from 'node:string_decoder'
 import { CaseError, digest } from '../workbench/store.js'
 import { modelFetch } from '../workbench/models.js'
+import { mergeDocumentCandidates } from './candidates.js'
 
 const worker=fileURLToPath(new URL('./code_worker.py',import.meta.url))
 const windowsPython=fileURLToPath(new URL('../../.venv/Scripts/python.exe',import.meta.url))
@@ -157,17 +158,17 @@ export class CodeOntology {
     const resolved=await this.service.models.resolve()
     const promptRevision=task.result.promptId?task.prompts.find(p=>p.id===task.result.promptId):null
     const background=promptRevision?.text??''
-    const documentFacts=promptRevision?.facts??[]
+    const documentCandidates=promptRevision?.candidateItems??[]
     const prompts={schema:prompt('schema'),align:prompt('align'),facts:prompt('facts')}
     if(bytes({background,system:prompts.schema})+2000>config.inputBudget)throw new CaseError('背景提示词超过本轮输入预算，请精简提示词或调大预算')
     const semanticConfig={view:config.view,language:config.language,contextTokens:config.contextTokens,inputBudget:config.inputBudget,outputTokens:config.outputTokens}
-    const fingerprint=digest(JSON.stringify({input:task.input,config:semanticConfig,engine:engine.version,prompts,background,documentFacts,model:{url:resolved.url,model:resolved.model}}))
+    const fingerprint=digest(JSON.stringify({input:task.input,config:semanticConfig,engine:engine.version,prompts,background,documentCandidates,model:{url:resolved.url,model:resolved.model}}))
     const same=task.ontology?.fingerprint===fingerprint
     const session=same?task.ontology.session:`code-${task.id}-${randomUUID().slice(0,8)}`
     const root=same?task.ontology.root:join(this.service.directory,'ontology',task.id,randomUUID())
     task.ontology={session,root,fingerprint,input:task.input,config,status:'preparing',createdAt:new Date().toISOString()};this.service.save(task)
     const controller=new AbortController();this.controllers.set(session,controller)
-    const promise=this.begin(task.id,{repository:task.repository.path,background,documentFacts,prompts,config,engine},controller.signal).catch(error=>{
+    const promise=this.begin(task.id,{repository:task.repository.path,background,documentCandidates,prompts,config,engine},controller.signal).catch(error=>{
       const current=this.service.require(task.id);if(current.ontology?.session===session){current.ontology.status='failed';current.ontology.error=controller.signal.aborted?'已取消本体运行':error.message;this.service.save(current)}
     }).finally(()=>this.jobs.delete(session))
     this.jobs.set(session,promise)
@@ -278,22 +279,11 @@ export class CodeOntology {
       const ranked=items.map(i=>({i,score:[i.id,i.label,i.definition].join(' ').toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter(t=>terms.has(t)).length})).sort((a,b)=>b.score-a.score)
       const chosen=[];for(const {i} of ranked){const compact={id:i.id,kind:i.kind,label:i.label,definition:i.definition,module:i.module,sourceName:i.sourceName,relationType:i.relationType,parent:i.parent,domain:i.domain,range:i.range};if(bytes([...chosen,compact])>limit)continue;chosen.push(compact)}return chosen
     }
-    const relevantDocumentFacts=(facts,pack,limit=4096)=>{
-      const terms=new Set((pack.text+' '+pack.file).toLowerCase().match(/[\p{L}\p{N}_]{2,}/gu)??[])
-      const ranked=facts.map(fact=>{
-        const text=[fact.subject,fact.predicate,fact.object,fact.statement,...(fact.tags??[])].join(' ').toLowerCase()
-        return {fact,score:text.split(/[^\p{L}\p{N}_]+/u).filter(token=>terms.has(token)).length+(fact.confidence==='high'?1:0)}
-      }).sort((a,b)=>b.score-a.score||a.fact.id.localeCompare(b.fact.id))
-      const chosen=[]
-      for(const {fact} of ranked){const compact={id:fact.id,type:fact.type,subject:fact.subject,predicate:fact.predicate,object:fact.object,statement:fact.statement,tags:fact.tags,evidence:fact.evidence};if(bytes([...chosen,compact])>limit)continue;chosen.push(compact)}
-      return chosen
-    }
     const registrySnapshot=structuredClone(state.items)
     const extractPart=async(pack,part)=>{
       const system=spec.prompts[request.mode==='ontology'?'schema':'facts']
       const registry=relevant(request.mode==='ontology'?registrySnapshot:approved,part)
-      const documentFacts=relevantDocumentFacts(spec.documentFacts??[],part)
-      const data={background:spec.background,documentFacts,questions:request.questions,evidence:{id:pack.id,locator:part.locator,text:part.text,nodes:part.nodes,edges:part.edges},registry}
+      const data={background:spec.background,questions:request.questions,evidence:{id:pack.id,locator:part.locator,text:part.text,nodes:part.nodes,edges:part.edges},registry}
       if(bytes([{role:'system',content:system},{role:'user',content:JSON.stringify(data)}])>spec.config.inputBudget){data.evidence.nodes=[];data.evidence.edges=[]}
       const answer=await this.ask(system,data,signal,model,spec.config)
       const unresolved=answer.unresolved??[]
@@ -442,6 +432,9 @@ export class CodeOntology {
     }
     signal.throwIfAborted()
     if(request.mode==='ontology'){
+      const documentMerge=mergeDocumentCandidates(state.items,spec.documentCandidates??[])
+      state.items=documentMerge.items
+      state.conflicts.push(...documentMerge.conflicts.map(text=>({pack:'document-candidates',text})))
       const classes=new Set(state.items.filter(item=>item.kind==='class').map(item=>item.id))
       for(const item of state.items){
         for(const key of ['parent','domain']){

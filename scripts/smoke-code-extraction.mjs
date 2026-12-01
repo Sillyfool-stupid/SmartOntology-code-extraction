@@ -114,6 +114,8 @@ try {
   await page.reload()
   const restored=await page.evaluate(async session=>(await (await fetch('/api/smart-ontology/code-extractions?session='+session)).json()).task,session)
   assert.equal(restored.stage,'prepared');assert.match(restored.prompts.at(-1).text,/Manual note/)
+  assert.ok(restored.prompts.at(-1).factCount>0)
+  assert.ok(restored.prompts.at(-1).candidateCount>0)
   const before=calls
   const post=(action,fields={})=>page.evaluate(async body=>{const res=await fetch('/api/smart-ontology/code-extractions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});return {status:res.status,body:await res.json()}},{session,action,...fields})
   const saved=await post('save-materials',{version:restored.version,path:empty,scanEnabled:false})

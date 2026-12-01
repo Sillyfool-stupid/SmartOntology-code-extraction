@@ -8,7 +8,7 @@
 - 开始工作先看 `git status --short`，保留已有未提交改动；不要清理、提交或覆盖无关文件。
 - 每开发一个新功能默认新开分支，分支名格式为 `feat/日期-开发功能`，日期放在开头，例如 `feat/20261201-document-facts`；同一开发周期内的多个简单小功能可以共用一个分支，但每个小功能仍必须分别提交，新功能不再使用 `codex/` 前缀。
 - 每完成一个功能必须自动执行一次 Git commit；提交前运行适用的测试，只提交该功能相关改动，不得混入无关未提交文件。
-- 历史代码提取分支为 `codex/code-extraction-20261201`，前置分支为 `codex/code-extraction-schema-concurrency` 与 `codex/code-extraction`；处理耗时功能分支为 `feat/20261201-processing-time`。
+- 历史代码提取分支为 `codex/code-extraction-20261201`，前置分支为 `codex/code-extraction-schema-concurrency` 与 `codex/code-extraction`；处理耗时分支为 `feat/20261201-processing-time`，当前文档候选 Schema 分支为 `feat/20261201-document-candidates`。
 - 用户要求“推送”时，默认推送到 `https://github.com/Sillyfool-stupid/SmartOntology-code-extraction.git`；若当前远端不是该地址，应先显式使用该仓库地址推送，避免误推到其他远端。
 - 主代码仓为 `https://github.com/gawaineLee77/SmartOntology.git`，当前开发均基于该仓库；执行拉取或同步代码时，应从该主代码仓获取，推送目标仍按上一条约定执行。
 - 开发说明见 `README.md`、`docs/design.md`、`docs/development-plan.md`；代码提取见 `docs/code-extraction-design.md`。
@@ -97,7 +97,7 @@ npm test
 git diff --check
 ```
 
-本轮已验证 45 项 Node 测试与 2 项 Python 测试。数量会随代码变更增长，以实际测试输出为准。
+本轮已验证 46 项 Node 测试与 2 项 Python 测试。数量会随代码变更增长，以实际测试输出为准。
 
 本机可复用浏览器资源：
 
@@ -135,7 +135,9 @@ node scripts/smoke-code-extraction.mjs
 
 本体抽取采用 staging 生产者—单消费者：最多 1–4 个证据包并发调用 LLM，结果原子写入数据目录 `staging/<checkpoint>/`，主循环按证据包顺序批量对齐、合并和提交检查点。并发不进入语义指纹；修改并发数不会使已有语义缓存失效。默认并发 2。
 
-文档提示词采用结构化事实库：每个语义块抽取英文 `facts` JSON，程序按稳定键去重、保留 evidence、合并冲突，并渲染不超过 32000 字符的全局文档提示词。代码证据包额外检索预算内相关文档事实。文档事实抽取默认输出 16384 tokens；所有代码抽取 LLM 请求默认关闭 DeepSeek V4 思考模式。页面轮询不传输完整事实数组，只返回计数。
+文档提示词采用结构化事实库：每个语义块抽取英文 `facts` JSON，程序按稳定键去重、保留 evidence、合并冲突，并渲染不超过 12000 字符的高层设计提示词。文档事实抽取默认输出 16384 tokens；所有代码抽取 LLM 请求默认关闭 DeepSeek V4 思考模式。页面轮询不传输完整事实数组，只返回计数。
+
+文档 facts 先按 `ontologyRelevance` 和 `ontologyRole` 生成临时候选 TTL，保存在数据目录 `code-extractions/candidates/`。代码抽取提示词只使用不超过 12000 字符的高层设计描述，不发送完整 facts 或候选 TTL；代码 Schema 完成后再由程序合并文档候选，代码验证定义优先。
 
 文档解析、提示词生成和本体运行显示实时处理耗时；完成、失败、取消和待处理状态保留 `finishedAt` 总耗时。耗时由前端基于 `startedAt/finishedAt` 每秒刷新，不增加后端轮询负载。
 
@@ -149,7 +151,7 @@ node scripts/smoke-code-extraction.mjs
 
 ## Joern 本体运行环境
 
-- 继续使用 `feat/20261201-processing-time` 分支和原 Compose 服务、模型配置、数据卷。
+- 继续使用 `feat/20261201-document-candidates` 分支和原 Compose 服务、模型配置、数据卷。
 - 用户提供的 Joern 4.0.695 Linux x86_64 包解压于 `D:/tools/joern-linux/joern-cli`；Microsoft OpenJDK 21 Linux x64 位于同级 `jdk`，不修改项目虚拟环境。通过独立 `compose.joern.yaml` 将工具目录只读映射到 `/opt/code-engines`。
 - `deploy/docker/.env` 还需 `SMART_ONTOLOGY_CODE_ENGINES_PATH=D:/tools/joern-linux`。重建命令必须包含 Joern overlay：
 

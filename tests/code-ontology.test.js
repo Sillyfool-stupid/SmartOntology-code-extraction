@@ -168,16 +168,16 @@ test('undefined class references are removed before final Schema rendering',asyn
   assert.doesNotMatch(result.ttl,/InterlockId/)
 })
 
-test('selected document facts are supplied with the code evidence pack',async t=>{
-  let received=[]
+test('document candidates merge after code extraction without entering the code prompt',async t=>{
+  let received
   const f=fixture(t,async(system,data)=>{
     if(system==='align')return {aliases:[],conflicts:[],unresolved:[]}
-    received=data.documentFacts
+    received=data
     return answer(data)
-  },undefined,{}, {documentFacts:[{id:'fact-1',type:'relation',subject:'Order',predicate:'contains',object:'Payment',statement:'Order contains payment.',tags:['order','payment'],evidence:['doc:1'],confidence:'high'}]})
-  await f.ontology.run(f.request,new AbortController().signal,f.model)
-  assert.equal(received.length,1)
-  assert.equal(received[0].subject,'Order')
+  },undefined,{}, {documentCandidates:[{id:'urn:code-ontology:concept:Payment',kind:'class',label:'Payment',definition:'Payment candidate from documents',module:'domain',sourceType:'document',verificationStatus:'unverified',confidence:'high',evidence:['doc:1']}]})
+  const result=await f.ontology.run(f.request,new AbortController().signal,f.model)
+  assert.equal(received.documentFacts,undefined)
+  assert.equal(result.elements.some(item=>item.id.endsWith(':Payment')),true)
 })
 
 test('English schema normalization enforces controlled relation types',async t=>{

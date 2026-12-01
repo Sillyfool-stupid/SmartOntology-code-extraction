@@ -160,6 +160,12 @@ def render(r):
                 g.add((s, semantic.WB.sourceName, Literal(i['sourceName'])))
             if i.get('relationType'):
                 g.add((s, semantic.WB.relationType, Literal(i['relationType'])))
+            if i.get('sourceType'):
+                g.add((s, semantic.WB.sourceType, Literal(i['sourceType'])))
+            if i.get('verificationStatus'):
+                g.add((s, semantic.WB.verificationStatus, Literal(i['verificationStatus'])))
+            if i.get('confidence'):
+                g.add((s, semantic.WB.confidence, Literal(i['confidence'])))
             for ev in i['evidence']: g.add((s, semantic.WB.evidence, Literal(ev)))
             for key, pred in [('parent',RDFS.subClassOf),('domain',RDFS.domain),('range',RDFS.range)]:
                 value = i.get(key)

@@ -12,6 +12,10 @@ import { buildDocumentCandidates, renderCandidateTurtle } from './candidates.js'
 
 const now = () => new Date().toISOString()
 const active = job => job && ['queued', 'scanning', 'parsing', 'generating'].includes(job.status)
+const documentTimeoutMs = () => {
+  const configured = Number(process.env.SMART_ONTOLOGY_DOCUMENT_TIMEOUT_MS)
+  return Number.isSafeInteger(configured) && configured >= 60000 ? configured : 600000
+}
 const text = (value, label, max, required = false) => {
   if (typeof value !== 'string' || value.length > max || (required && !value.trim())) throw new CaseError(`${label}格式无效或超过 ${max} 字`)
   return value.trim()
@@ -223,7 +227,7 @@ export class ExtractionService {
       const traceDirectory=join(this.directory,'document-requests',run.id)
       const extractFacts = async data => {
         signal.throwIfAborted()
-        const options = {maxTokens:Number(process.env.SMART_ONTOLOGY_DOCUMENT_MAX_TOKENS??16384),traceDirectory,...(/^deepseek-v4/i.test(model.model)?{thinking:{type:'disabled'}}:{})}
+        const options = {maxTokens:Number(process.env.SMART_ONTOLOGY_DOCUMENT_MAX_TOKENS??16384),timeoutMs:documentTimeoutMs(),traceDirectory,...(/^deepseek-v4/i.test(model.model)?{thinking:{type:'disabled'}}:{})}
         let result = await this.ask(factSystem,data,signal,model,options)
         const allFacts=Array.isArray(result.facts)?result.facts:[]
         if(allFacts.some(fact=>containsCjk([fact.statement,fact.subject,fact.predicate,fact.object].join(' ')))){

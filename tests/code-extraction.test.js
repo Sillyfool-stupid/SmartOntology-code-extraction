@@ -178,6 +178,7 @@ test('document fact extraction uses English instructions and deterministic promp
   assert.ok(systems.length>=1)
   assert.ok(systems.every(system=>/document-fact extraction assistant/.test(system)))
   assert.ok(options.every(option=>option.maxTokens===16384))
+  assert.ok(options.every(option=>option.timeoutMs===600000))
   assert.match(task.prompts.at(-1).text,/Document-derived background/)
 })
 

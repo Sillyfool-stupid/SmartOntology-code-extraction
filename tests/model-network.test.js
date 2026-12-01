@@ -45,3 +45,11 @@ test('document generation honors a larger output budget and marks truncation for
     assert.equal(error.split,true);assert.equal(error.finishReason,'length');assert.equal(error.usage.completion_tokens,16384);return true
   })
 })
+
+test('model requests honor a per-call timeout',async t=>{
+  const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original})
+  globalThis.fetch=async(_url,options)=>new Promise((_resolve,reject)=>{
+    options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true})
+  })
+  await assert.rejects(modelJson('system',{},undefined,{url:'https://fixture',model:'test',key:''},{timeoutMs:20}),/20 毫秒/)
+})

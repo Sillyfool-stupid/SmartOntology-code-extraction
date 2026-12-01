@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 const official = 'deepseek-official'
 const unavailable = '请在 DSH「设置 → 模型」添加 OpenAI Chat Completions 兼容 API，并在对话模型选择器中选为默认。'
 const save = (path, data) => { const pending=`${path}.pending`; writeFileSync(pending,JSON.stringify(data)); renameSync(pending,path) }
+const timeoutLabel = ms => ms >= 60000 && ms % 60000 === 0 ? `${ms / 60000} 分钟` : `${ms} 毫秒`
 
 function baseURL(value) {
   let url
@@ -74,7 +75,7 @@ export async function modelFetch(url, options) {
     try { return await fetch(url, options) }
     catch (error) {
       if (options.signal?.aborted) {
-        if(options.signal.reason?.name==='TimeoutError')throw new CaseError('模型请求超时，远端执行状态未知；已保留解析结果，请核对模型服务后手动重试。',504)
+        if(options.signal.reason?.name==='TimeoutError')throw new CaseError(`模型请求超过 ${timeoutLabel(options.timeoutMs ?? 300000)}，远端执行状态未知；已保留解析结果，请核对模型服务后手动重试。`,504)
         throw options.signal.reason ?? error
       }
       const code = error.cause?.code
@@ -96,10 +97,12 @@ export async function modelFetch(url, options) {
 }
 
 export async function modelJson(system, data, signal, { url, model, key }, options = {}) {
-  const timeout = AbortSignal.timeout(300000)
+  const timeoutMs = options.timeoutMs ?? 300000
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new CaseError('模型请求超时配置无效', 500)
+  const timeout = AbortSignal.timeout(timeoutMs)
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
   const response = await modelFetch(`${url}/chat/completions`, {
-    method: 'POST', redirect: 'error', signal: requestSignal,
+    method: 'POST', redirect: 'error', signal: requestSignal, timeoutMs,
     headers: { 'Content-Type': 'application/json', ...(key && { Authorization: `Bearer ${key}` }) },
     body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(data) }],
       temperature: 0.1, stream: true, max_tokens: options.maxTokens ?? 8192, ...(options.thinking && {thinking:options.thinking}) }),
@@ -136,7 +139,7 @@ export async function modelJson(system, data, signal, { url, model, key }, optio
     }
   }catch(error){
     if(signal?.aborted)throw signal.reason??error
-    if(timeout.aborted)throw new CaseError('模型生成超过 5 分钟，远端执行状态未知；文档解析结果已保留，请手动重试。',504)
+    if(timeout.aborted)throw new CaseError(`模型生成超过 ${timeoutLabel(timeoutMs)}，远端执行状态未知；文档解析结果已保留，请手动重试。`,504)
     if(error instanceof CaseError)throw error
     throw new CaseError('模型响应读取失败或连接中断，请手动重试。',502)
   }

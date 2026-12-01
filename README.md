@@ -13,6 +13,16 @@ python3.12 -m venv .venv
 npm run dev
 ```
 
+Linux 本机开发可以统一使用本地配置和启动脚本：
+
+```bash
+cp deploy/local/dev.env.example deploy/local/dev.env
+# 修改 deploy/local/dev.env 中的 JOERN_HOME、JAVA_HOME 和端口
+npm run dev:local
+```
+
+`deploy/local/dev.env` 已被 Git 忽略。`scripts/start-dev.sh` 会加载该文件，校验 Joern 与 Java 路径，自动把 Java 加入 `PATH`，优先使用项目 `.venv/bin/python`，然后以配置中的端口启动开发服务。需要临时使用其他配置文件时可设置 `SMART_ONTOLOGY_DEV_CONFIG`。
+
 打开终端输出的本机访问链接。首次使用时，在 DSH 设置页配置对话模型。在左栏「案例」页顶端点击「新建案例」，会打开一条独立的 DSH 对话和右侧表单。填写名称后点击「建立案例」，业务问题可以稍后补齐。也可以先在一条未关联案例的对话中请 AI 起草，再从对话的「案例」按钮打开表单。已有案例可从左栏继续，也可用「在此案例新建对话」为该案例增加一条对话。对话与模型设置保存在 `.dsh/`，案例与材料默认保存在 `.dsh/smart-ontology/`。
 
 ## 代码提取

@@ -6,6 +6,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+deploy/local/dev.env
 /output/
 /*.tar.gz
 /*.tar.gz.sha256

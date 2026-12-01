@@ -9,6 +9,7 @@
   "workspaces": ["plugins/*"],
   "scripts": {
     "dev": "node scripts/start.mjs",
+    "dev:local": "bash scripts/start-dev.sh",
     "config": "node scripts/start.mjs --dump-config",
     "test": "node --test"
   },

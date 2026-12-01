@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 FROM node:24.18.0-bookworm-slim AS node-deps
 WORKDIR /opt/smart-ontology
 COPY package.json package-lock.json ./

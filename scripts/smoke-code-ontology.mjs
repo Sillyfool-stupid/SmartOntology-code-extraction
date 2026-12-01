@@ -68,6 +68,7 @@ try{
   assert.deepEqual(await page.getByLabel('抽取工具',{exact:true}).locator('option').allTextContents(),['joern-ast','joern-cfg','joern-cpg'])
   await page.getByRole('button',{name:'开始本体抽取',exact:true}).click()
   await page.waitForFunction(()=>!document.querySelector('nav[aria-label="代码提取步骤"] button:nth-child(5)')?.disabled,{},{timeout:180000})
+  await page.getByRole('timer').filter({hasText:'处理耗时'}).waitFor()
   const state=await page.evaluate(async()=>{const list=await(await fetch('/api/smart-ontology/code-extractions')).json();return (await(await fetch('/api/smart-ontology/code-extractions?session='+list.tasks[0].session)).json()).task})
   assert.ok(state.ontology.stats.packs>1,'fixture must span multiple evidence packs')
   assert.ok(maxActiveCalls>=2,'default concurrency must allow overlapping model calls')

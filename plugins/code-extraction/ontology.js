@@ -143,7 +143,7 @@ export class CodeOntology {
     if(task.ontology.input!==task.input)return {...task.ontology,status:'stale',schemaReady:false,error:'材料已变化，请确认新输入后重新运行'}
     const value=this.bridge.store.fromSession(task.ontology.session)
     const run=value?.runs.findLast(r=>r.mode==='ontology')
-    return {...task.ontology,...(run&&task.ontology.status!=='preparing'&&{status:run.status,runId:run.id,error:run.error,progress:run.intermediates?.at(-1)}),schemaReady:!!value?.schemaDraft}
+    return {...task.ontology,...(run&&task.ontology.status!=='preparing'&&{status:run.status,runId:run.id,error:run.error,startedAt:run.startedAt,finishedAt:run.finishedAt,progress:run.intermediates?.at(-1)}),schemaReady:!!value?.schemaDraft}
   }
   async start(task,input) {
     if(task.stage!=='prepared'||task.result?.input!==task.input)throw new CaseError('请先确认本轮文档提示词或跳过文档',409)

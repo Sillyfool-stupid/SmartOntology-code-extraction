@@ -25,6 +25,25 @@ window.__ModuleLoader__.load({
     }
     const request = async (query='',body,signal) => read(await fetch(`${api}${query}`,{cache:'no-store',signal,...(body && {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}))
     function open(ctx,session) { opening=session; ctx.uiWorkspace.openSession(session) }
+    const elapsedText = milliseconds => {
+      const total=Math.max(0,Math.floor(milliseconds/1000))
+      const hours=Math.floor(total/3600),minutes=Math.floor(total%3600/60),seconds=total%60
+      return hours?`${hours}小时${minutes}分${seconds}秒`:minutes?`${minutes}分${seconds}秒`:`${seconds}秒`
+    }
+    function ElapsedTime({start,end,active=false,label='处理耗时'}) {
+      const [now,setNow]=useState(Date.now())
+      useEffect(()=>{
+        setNow(Date.now())
+        if(!active||end)return
+        const timer=setInterval(()=>setNow(Date.now()),1000)
+        return()=>clearInterval(timer)
+      },[active,end,start])
+      const from=Date.parse(start??'')
+      if(!Number.isFinite(from))return null
+      const to=end?Date.parse(end):active?now:null
+      if(!Number.isFinite(to))return h('span',{role:'timer',className:'ce-muted'},`${label}：—`)
+      return h('span',{role:'timer',className:'ce-muted',title:`开始：${new Date(from).toLocaleString()}${end?`；结束：${new Date(to).toLocaleString()}`:''}`},`${active&&!end?'已处理':'处理耗时'}：${elapsedText(to-from)}`)
+    }
 
     function Entry({ctx,session}) {
       const mounted = useSyncExternalStore(ctx.sidebarRight.mounted.subscribe,ctx.sidebarRight.mounted.getSnapshot)
@@ -80,7 +99,7 @@ window.__ModuleLoader__.load({
         h('p',{className:'ce-muted'},'使用已确认的文档背景与固定代码抽取提示词，按源码证据包分批抽取、对齐后生成一个 schema.ttl。未安装匹配前端的语言会显示运行错误。'),
         h('details',null,h('summary',null,'模型预算与并发（按实际服务容量设置）'),[['模型上下文窗口',contextTokens,setContextTokens,1024,1000000],['单次输入预算',inputBudget,setInputBudget,1024,1000000],['单次输出预算',outputTokens,setOutputTokens,1024,1000000],['并发请求数',concurrency,setConcurrency,1,4]].map(([label,value,setter,min,max])=>h('label',{key:label},label,h('input',{'aria-label':label,type:'number',min,max,value,disabled:working,onChange:e=>setter(Number(e.target.value))}))),h('p',{className:'ce-muted'},'默认每次请求输入 65536、输出 16384、并发 2。LLM 结果先写入 staging JSON，再由单一合并器按证据包顺序提交；超限自动拆分并保留成功批次。')),
         h('div',{className:'ce-actions'},btn(run?.status==='failed'?'重试本体抽取':'开始本体抽取',()=>act('start-ontology',{view,language,contextTokens,inputBudget,outputTokens,concurrency}),{className:'ce-primary',disabled:busy||working||!engine?.ready}),working&&btn('取消本体运行',()=>act('cancel-ontology'),{disabled:busy})),
-        run&&h('div',{role:'status'},h('p',null,`状态：${({preparing:'正在准备源码及结构图',queued:'排队中',running:'抽取中',succeeded:'抽取完成',failed:'运行失败'})[run.status]??run.status}`),run.error&&h('p',{className:'ce-error'},run.error),run.stats&&h('p',null,`${run.stats.files} 个文件 · ${run.stats.packs} 个证据包 · ${run.stats.nodes} 个结构节点`),run.progress&&h('p',null,`${run.progress.title} · ${run.progress.completed??0} / ${run.progress.total??'…'}`)),
+        run&&h('div',{role:'status'},h('p',null,`状态：${({preparing:'正在准备源码及结构图',queued:'排队中',running:'抽取中',succeeded:'抽取完成',failed:'运行失败'})[run.status]??run.status}`,' ',h(ElapsedTime,{start:run.startedAt??run.createdAt,end:run.finishedAt,active:working})),run.error&&h('p',{className:'ce-error'},run.error),run.stats&&h('p',null,`${run.stats.files} 个文件 · ${run.stats.packs} 个证据包 · ${run.stats.nodes} 个结构节点`),run.progress&&h('p',null,`${run.progress.title} · ${run.progress.completed??0} / ${run.progress.total??'…'}`)),
         h('p',{className:'ce-muted'},run?.schemaReady?'本体已生成，可进入 Schema 审阅，检查语义覆盖与质量，定稿后抽取实例。':'本体生成后，进入第 5 步 Schema 审阅，再检查语义覆盖与质量，并基于定稿 Schema 抽取实例。'),
         h('div',{className:'ce-actions'},btn('下一步 · Schema 审阅',()=>open('schema'),{className:'ce-primary',disabled:!run?.schemaReady}),run?.schemaReady&&btn('重渲染修复文本',()=>act('repair-ontology'),{disabled:busy||working}),run?.schemaReady&&h('a',{href:`${api}/schema.ttl?${new URLSearchParams({session:task.session})}`},'下载 schema.ttl')))
     }
@@ -161,7 +180,7 @@ window.__ModuleLoader__.load({
           task.stage==='prepared'&&h('section',{className:'ce-notice',role:'status'},h('h3',null,'文档准备已完成'),btn('进入本体运行',()=>setStep(4)),h('p',null,task.result?.status==='readyWithPrompt'?'已确认功能结构提示词，可供后续 Schema 生成参考。':'已记录跳过文档背景。'),h('p',{className:'ce-muted'},'下一步使用 Joern 结构图分批生成本体，再进行 Schema 审阅、质量检查和实例抽取。')),
           !task.input&&h('p',{className:'ce-muted'},'材料已变化，请返回第二步重新确认本轮输入。'),
           noDocuments&&h('section',null,h('h3',null,'本轮没有可用文档'),h('p',null,'未提供或未选用文档，可跳过文档背景，进入下一步。')),
-          run&&h('section',null,h('h3',null,statusNames[run.status]??run.status),run.error&&h('p',{role:'alert',className:'ce-error'},run.error),
+          run&&h('section',null,h('h3',null,statusNames[run.status]??run.status,' ',h(ElapsedTime,{start:run.startedAt,end:run.finishedAt,active:processing})),run.error&&h('p',{role:'alert',className:'ce-error'},run.error),
             run.status==='generating'&&h('p',null,`已整理 ${run.completedChunks??0} / ${run.totalChunks??'…'} 个文本分块`),
             h('ul',{className:'ce-documents'},run.parsed.map(d=>h('li',{key:d.documentId},h('div',null,h('strong',null,d.name),h('small',null,d.status==='failed'?d.error:`解析成功 · ${d.recordCount} 条文本${d.gaps?.length?` · ${d.gaps.length} 项待核对`:''}`)),h('a',{href:`${api}/document${query}&document=${d.documentId}`,target:'_blank',rel:'noreferrer'},'下载原件')))),
             processing&&btn('取消处理',()=>act('cancel',{jobId:run.id}),{disabled:busy}),

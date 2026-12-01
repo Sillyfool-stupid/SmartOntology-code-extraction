@@ -94,6 +94,7 @@ try {
   await page.getByLabel('可编辑提示词',{exact:true}).waitFor()
   const prompt=page.getByLabel('可编辑提示词',{exact:true})
   assert.match(await prompt.inputValue(),/Order and payment modules/)
+  await page.getByRole('timer').filter({hasText:'处理耗时'}).waitFor()
   await prompt.fill((await prompt.inputValue())+'\nManual note: prioritize payment callback verification.')
   await page.getByRole('button',{name:'保存草稿',exact:true}).click()
   await page.getByText('草稿已保存。',{exact:true}).waitFor()

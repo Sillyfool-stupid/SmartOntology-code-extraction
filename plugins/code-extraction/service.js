@@ -204,7 +204,7 @@ export class ExtractionService {
           }
           update({ parsed: [...parsed] })
         }
-        if (parsed.some(d=>d.status === 'failed' || d.gaps?.length)) { update({ status: 'needs_attention' }); return }
+        if (parsed.some(d=>d.status === 'failed' || d.gaps?.length)) { update({ status: 'needs_attention', finishedAt: now() }); return }
       }
       signal.throwIfAborted()
       const model = await this.models.resolve()
@@ -261,7 +261,7 @@ export class ExtractionService {
       current.status = 'draft_ready'; current.finishedAt = now()
       latest.prompts.push({ id: randomUUID(), input: snapshot.id, run: run.id, generated, text: generated, facts: merged.facts, conflicts: merged.conflicts, unresolved, factCount: merged.facts.length, version: 1, createdAt: now(), model: modelIdentity(model) })
       this.save(latest)
-    }, error => update({ status: error.name === 'AbortError' ? 'cancelled' : 'failed', error: error.message }))
+    }, error => update({ status: error.name === 'AbortError' ? 'cancelled' : 'failed', error: error.message, finishedAt: now() }))
     return task
   }
   prompt(id, input, confirm = false) {

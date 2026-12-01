@@ -92,6 +92,7 @@ test('partial parsing pauses for a choice and allows generating from successful 
   await f.service.confirm(f.id,{version:task.version})
   task=await waitFor(f.service,f.id,t=>t.runs.at(-1).status==='needs_attention')
   assert.equal(f.calls(),0);assert.equal(task.runs.at(-1).parsed.filter(d=>d.status==='failed').length,1)
+  assert.ok(task.runs.at(-1).finishedAt)
   f.service.startRun(f.id,true)
   task=await waitFor(f.service,f.id,t=>t.runs.at(-1).status==='draft_ready')
   assert.equal(task.runs.at(-1).partial,true)
@@ -141,12 +142,14 @@ test('model errors preserve parsed content and cancellation creates a retryable 
   await f.service.confirm(f.id,{version:task.version})
   task=await waitFor(f.service,f.id,t=>t.runs.at(-1).status==='failed')
   assert.match(task.runs.at(-1).error,/model unavailable/)
+  assert.ok(task.runs.at(-1).finishedAt)
   assert.ok(task.runs.at(-1).parsed[0].records.length)
   f.service.startRun(f.id)
   task=f.service.require(f.id)
   f.service.cancel(f.id,task.runs.at(-1).id)
   task=await waitFor(f.service,f.id,t=>t.runs.at(-1).status==='cancelled')
   assert.equal(task.prompts.length,0)
+  assert.ok(task.runs.at(-1).finishedAt)
 })
 
 test('document generation splits a length-limited batch and preserves every source',async t=>{

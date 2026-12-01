@@ -25,6 +25,8 @@ npm run dev
 
 确认文档提示词（或跳过文档）后进入第四步「本体运行」。文档先抽取英文结构化事实并由程序组装有界提示词；每个代码证据包只附带相关事实。使用 Joern 解析只读源码快照，可选 AST / CFG / CPG；每批仅发送有限源码、文档事实和相关概念给现有配置的 LLM，抽取、对齐并汇成一个 `schema.ttl`。Schema 使用英文标识、定义、`sourceName` 和受控关系类型。默认 2 路并发抽取，结果先原子写入 staging JSON，再由单一合并器按顺序提交，支持本轮失败续跑和截断拆分。跨代码版本增量更新暂未接入。
 
+文档与提示词生成、本体运行会显示实时处理耗时；完成后保留总耗时。失败、取消和待处理状态同样记录结束时间。
+
 完成后进入与案例共用的「Schema 审阅」「语义覆盖与质量」「实例抽取」。代码任务的内部审阅状态不显示在案例列表。源码证据按文件和行号回查，实例仅使用定稿 Schema。
 
 Joern / Java 的 Docker 挂载见 `deploy/docker/compose.joern.yaml` 与部署文档。分阶段提示词集中在 `plugins/code-extraction/prompts/`。运行数据与单个 TTL 保存在数据目录的 `code-extractions/ontology/`，接口下载的是当前草稿。流程见[代码提取设计](docs/code-extraction-design.md)与[本体运行方案](docs/code-extraction-ontology-plan.md)。

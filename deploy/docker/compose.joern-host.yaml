@@ -1,0 +1,14 @@
+services:
+  smart-ontology:
+    environment:
+      JOERN_HOME: /opt/code-engines/joern-cli
+      JAVA_HOME: /opt/code-engines/jdk
+    volumes:
+      - type: bind
+        source: ${SMART_ONTOLOGY_JOERN_HOME_PATH:?Set SMART_ONTOLOGY_JOERN_HOME_PATH in deploy/docker/.env}
+        target: /opt/code-engines/joern-cli
+        read_only: true
+      - type: bind
+        source: ${SMART_ONTOLOGY_JAVA_HOME_PATH:?Set SMART_ONTOLOGY_JAVA_HOME_PATH in deploy/docker/.env}
+        target: /opt/code-engines/jdk
+        read_only: true

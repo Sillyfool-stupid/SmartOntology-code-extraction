@@ -39,6 +39,75 @@ docker compose -f deploy/docker/compose.yaml logs --tail=30 smart-ontology
 
 Windows PowerShell 可直接执行上述单行命令。从日志中打开带启动令牌的访问链接。若部署到远程 Linux 服务器，使用上文介绍的 SSH 隧道访问。三个本体引擎随应用镜像安装，MinerU OCR 按下节另行启用。
 
+## Linux 内网部署（已有 Joern）
+
+适用于 Linux x86_64 服务器已安装 Docker，宿主机已有 Joern 和 JDK 21，并需要运行代码提取流程。仓库、Joern 和 JDK 都以只读方式挂载到容器，模型通过部署后的设置页配置。
+
+复制环境文件并填写本机路径：
+
+```sh
+cp deploy/docker/.env.example deploy/docker/.env
+```
+
+至少确认以下三个路径：
+
+```dotenv
+# 代码仓父目录，不是单个仓库目录
+SMART_ONTOLOGY_HOST_REPOSITORIES_PATH=/srv/repos
+
+# 包含 joern 可执行文件和 lib 目录的 Joern 主目录
+SMART_ONTOLOGY_JOERN_HOME_PATH=/opt/joern/joern-cli
+
+# 包含 bin/java 的 JDK 主目录
+SMART_ONTOLOGY_JAVA_HOME_PATH=/usr/lib/jvm/java-21-openjdk-amd64
+```
+
+挂载前检查路径：
+
+```sh
+test -x /opt/joern/joern-cli/joern
+test -x /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+test -d /srv/repos
+```
+
+从源码构建并启动：
+
+```sh
+docker compose --env-file deploy/docker/.env \
+  -f deploy/docker/compose.yaml \
+  -f deploy/docker/compose.build.yaml \
+  -f deploy/docker/compose.joern-host.yaml \
+  up -d --build --wait smart-ontology
+```
+
+如果镜像已经加载到服务器，只重建容器：
+
+```sh
+docker compose --env-file deploy/docker/.env \
+  -f deploy/docker/compose.yaml \
+  -f deploy/docker/compose.build.yaml \
+  -f deploy/docker/compose.joern-host.yaml \
+  up -d --no-build --wait smart-ontology
+```
+
+查看启动链接和 Joern 检测结果：
+
+```sh
+docker compose --env-file deploy/docker/.env \
+  -f deploy/docker/compose.yaml \
+  -f deploy/docker/compose.build.yaml \
+  -f deploy/docker/compose.joern-host.yaml \
+  logs --tail=40 smart-ontology
+```
+
+服务默认只发布到服务器的 `127.0.0.1:3081`。需要从本机访问时使用 SSH 隧道，把日志中的端口改为 `13081`：
+
+```sh
+ssh -N -L 13081:127.0.0.1:3081 user@server
+```
+
+进入页面后，在「设置 → 模型 → 添加模型提供商 → 自定义模型 API」填写容器可访问的内网 OpenAI Chat Completions 地址、模型 ID 和凭据，并选为默认模型。代码仓界面选择 `/host/repos/<项目名>`。已有部署使用 `docker compose down` 停止，保留 `smart-ontology_data` 数据卷；不要使用 `down -v`。
+
 如果构建时 Docker Hub 认证连接超时，除在 Docker Desktop 配置代理外，也需要让当前 PowerShell 的构建客户端使用代理。例如代理在本机 7890 端口时，先执行，再运行构建命令：
 
 ```powershell

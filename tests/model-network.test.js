@@ -46,6 +46,16 @@ test('document generation honors a larger output budget and marks truncation for
   })
 })
 
+test('model probing can use a non-streaming JSON response',async t=>{
+  const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original})
+  globalThis.fetch=async(_url,options)=>{
+    const body=JSON.parse(options.body)
+    assert.equal(body.stream,false)
+    return new Response(JSON.stringify({choices:[{message:{content:'{"ok":true}'},finish_reason:'stop'}]}),{headers:{'Content-Type':'application/json'}})
+  }
+  assert.deepEqual(await modelJson('system',{},undefined,{url:'https://fixture',model:'test',key:''},{stream:false}),{ok:true})
+})
+
 test('model requests honor a per-call timeout',async t=>{
   const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original})
   globalThis.fetch=async(_url,options)=>new Promise((_resolve,reject)=>{

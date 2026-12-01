@@ -23,7 +23,10 @@ window.__ModuleLoader__.load({
       if (!response.ok) throw new Error(data.error || '操作失败')
       return data
     }
-    const request = async (query='',body,signal) => read(await fetch(`${api}${query}`,{cache:'no-store',signal,...(body && {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}))
+    const request = async (query='',body,signal,method) => read(await fetch(`${api}${query}`,{
+      cache:'no-store',signal,method:method??(body?'POST':'GET'),
+      ...(body && {headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),
+    }))
     function open(ctx,session) { opening=session; ctx.uiWorkspace.openSession(session) }
     const elapsedText = milliseconds => {
       const total=Math.max(0,Math.floor(milliseconds/1000))
@@ -52,13 +55,14 @@ window.__ModuleLoader__.load({
     }
 
     function Tasks({ctx}) {
-      const [tasks,setTasks]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+      const [tasks,setTasks]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[modelsOpen,setModelsOpen]=useState(false)
       useEffect(()=>{ctx.layout.closeRightbar()},[ctx])
       useEffect(()=>{const abort=new AbortController();request('',undefined,abort.signal).then(d=>setTasks(d.tasks)).catch(e=>{if(!abort.signal.aborted)setError(e.message)});return()=>abort.abort()},[])
       async function create() {setBusy(true);try{open(ctx,await ctx.sessions.create())}catch(e){setError(e.message)}finally{setBusy(false)}}
-      return h('main',{className:'ce-page'},h('header',null,h('div',null,h('h1',null,'代码提取'),h('p',{className:'ce-muted'},'以代码仓为输入，结合文档整理功能结构，为 Schema 生成准备参考。')),btn('新建代码提取',create,{className:'ce-primary',disabled:busy})),
+      return h('main',{className:'ce-page'},h('header',null,h('div',null,h('h1',null,'代码提取'),h('p',{className:'ce-muted'},'以代码仓为输入，结合文档整理功能结构，为 Schema 生成准备参考。')),h('div',{className:'ce-actions'},btn('模型配置',()=>setModelsOpen(true)),btn('新建代码提取',create,{className:'ce-primary',disabled:busy}))),
         error&&h('p',{role:'alert',className:'ce-error'},error),
-        tasks?.length ? h('ul',{className:'ce-task-list'},tasks.map(t=>h('li',{key:t.id},h('div',null,h('strong',null,t.title),h('p',{className:'ce-path'},t.repository||'尚未提供仓库路径'),h('small',null,`${stageNames[t.stage]} · ${new Date(t.updatedAt).toLocaleString()}`)),btn('继续',()=>open(ctx,t.session))))) : h('p',{className:'ce-muted'},tasks?'还没有代码提取任务，点击「新建代码提取」开始。':'正在读取任务…'))
+        tasks?.length ? h('ul',{className:'ce-task-list'},tasks.map(t=>h('li',{key:t.id},h('div',null,h('strong',null,t.title),h('p',{className:'ce-path'},t.repository||'尚未提供仓库路径'),h('small',null,`${stageNames[t.stage]} · ${new Date(t.updatedAt).toLocaleString()}`)),btn('继续',()=>open(ctx,t.session))))) : h('p',{className:'ce-muted'},tasks?'还没有代码提取任务，点击「新建代码提取」开始。':'正在读取任务…'),
+        modelsOpen&&h(ModelSettings,{onClose:()=>setModelsOpen(false)}))
     }
 
     function DirectoryPicker({initial,onSelect,onClose}) {
@@ -83,6 +87,82 @@ window.__ModuleLoader__.load({
           h('div',{className:'ce-actions'},btn('取消',onClose),btn('选择此目录',()=>onSelect(listing.path),{className:'ce-primary',disabled:loading||!!error||!listing?.path}))))
     }
 
+    function ModelSettings({onClose,onSaved}) {
+      const dialog=useRef(null)
+      const [catalog,setCatalog]=useState(null),[draft,setDraft]=useState({document:null,ontology:null})
+      const [testing,setTesting]=useState({}),[results,setResults]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+      useEffect(()=>{
+        if(dialog.current&&!dialog.current.open)dialog.current.showModal()
+        const abort=new AbortController()
+        request('/models',undefined,abort.signal).then(value=>{
+          if(abort.signal.aborted)return
+          setCatalog(value)
+          setDraft({document:value.routing?.document??null,ontology:value.routing?.ontology??null})
+        }).catch(reason=>{if(!abort.signal.aborted)setError(reason.message)})
+        return()=>abort.abort()
+      },[])
+      const providers=catalog?.providers??[]
+      const providerFor=selection=>providers.find(item=>item.source===(selection?.source??'dsh')&&item.provider===selection?.provider)
+      const providerValue=selection=>!selection?'__default__':selection.source==='environment'?'environment':selection.provider
+      const changeProvider=(role,value)=>{
+        if(value==='__default__'){setDraft(previous=>({...previous,[role]:null}));return}
+        const provider=providers.find(item=>item.provider===value)
+        if(!provider)return
+        setDraft(previous=>({...previous,[role]:{
+          source:provider.source??'dsh',provider:provider.provider,
+          model:provider.models?.[0]?.id??'',
+        }}))
+      }
+      const changeModel=(role,value)=>setDraft(previous=>previous[role]?{...previous,[role]:{...previous[role],model:value}}:previous)
+      async function test(role) {
+        setTesting(previous=>({...previous,[role]:true}));setResults(previous=>({...previous,[role]:null}))
+        try {
+          const result=await request('/model-test',{target:role,selection:draft[role]},undefined,'POST')
+          setResults(previous=>({...previous,[role]:result}))
+        } catch(reason) {
+          setResults(previous=>({...previous,[role]:{ok:false,message:reason.message}}))
+        } finally {setTesting(previous=>({...previous,[role]:false}))}
+      }
+      async function save() {
+        setBusy(true);setError('')
+        try {
+          const result=await request('/model-config',{document:draft.document,ontology:draft.ontology},undefined,'PUT')
+          onSaved?.(result.routing)
+          onClose()
+        } catch(reason){setError(reason.message)}finally{setBusy(false)}
+      }
+      const role=key=>{
+        const selection=draft[key],provider=providerFor(selection),result=results[key]
+        const providerOptions=providers.filter(item=>item.compatible!==false)
+        if(selection&&!providerOptions.some(item=>item.source===(selection.source??'dsh')&&item.provider===selection.provider)){
+          providerOptions.push({source:selection.source??'dsh',provider:selection.provider,label:selection.provider,models:[{id:selection.model,label:selection.model}]})
+        }
+        return h('div',{className:'ce-model-role'},h('h3',null,key==='document'?'文档事实模型':'本体抽取模型'),
+          h('div',{className:'ce-model-row'},
+            h('label',null,'模型供应商',h('select',{'aria-label':`${key==='document'?'文档事实':'本体抽取'}模型供应商`,value:providerValue(selection),onChange:event=>changeProvider(key,event.target.value),disabled:busy},[
+              h('option',{key:'__default__',value:'__default__'},'使用 DSH 默认模型'),
+              ...providerOptions.map(item=>h('option',{key:`${item.source??'dsh'}:${item.provider}`,value:item.provider},item.label??item.provider)),
+            ])),
+            h('label',null,'模型 ID',h('input',{
+              'aria-label':`${key==='document'?'文档事实':'本体抽取'}模型 ID`,
+              value:selection?.model??'',list:`ce-model-options-${key}`,
+              disabled:busy||!selection||selection.source==='environment',
+              placeholder:selection?'选择或输入模型 ID':'跟随 DSH 默认模型',
+              onChange:event=>changeModel(key,event.target.value),
+            })),
+            h('datalist',{id:`ce-model-options-${key}`},(provider?.models??[]).map(item=>h('option',{key:item.id,value:item.id},item.label??item.id))),
+            h('div',{className:'ce-model-test'},btn(testing[key]?'测试中…':'测试连接',()=>test(key),{disabled:busy||testing[key]}),result&&h('small',{className:result.ok?'ce-muted':'ce-error'},result.ok?`${result.message}（${result.latencyMs}ms）`:result.message)),
+          ))
+      }
+      return h('dialog',{ref:dialog,className:'ce-directory-dialog ce-model-dialog','aria-labelledby':'ce-model-title',onCancel:event=>{event.preventDefault();onClose()}},
+        h('div',{className:'ce-panel'},h('header',null,h('h2',{id:'ce-model-title'},'代码提取模型配置'),btn('关闭',onClose)),
+          h('p',{className:'ce-muted'},'供应商、Base URL 和凭据沿用 DSH「设置 → 模型」。这里只保存代码提取使用的模型选择。'),
+          !catalog&&!error&&h('p',{role:'status'},'正在读取模型目录…'),
+          error&&h('p',{role:'alert',className:'ce-error'},error),
+          catalog&&h('div',null,role('document'),role('ontology')),
+          h('div',{className:'ce-actions'},btn('取消',onClose),btn('保存模型配置',save,{className:'ce-primary',disabled:busy||!catalog}))))
+    }
+
     function OntologyRun({task,act,busy,ctx}) {
       const [engine,setEngine]=useState(null),[error,setError]=useState('')
       const [view,setView]=useState(task.ontology?.config.view??'cpg'),[language,setLanguage]=useState(task.ontology?.config.language??'c')
@@ -105,7 +185,7 @@ window.__ModuleLoader__.load({
     }
 
     function Task({ctx,session,wide=false}) {
-      const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
+      const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[modelsOpen,setModelsOpen]=useState(false)
       const [title,setTitle]=useState(''),[description,setDescription]=useState(''),[path,setPath]=useState(''),[scanEnabled,setScanEnabled]=useState(false)
       const step=useSyncExternalStore(subscribeSteps,()=>stepSelections.get(session))
       const setStep=value=>chooseStep(session,value)
@@ -148,7 +228,8 @@ window.__ModuleLoader__.load({
       async function preview(){setBusy(true);setError('');try{const result=await request(`${query}&detail=1`);setDetails(result.task)}catch(e){setError(e.message)}finally{setBusy(false)}}
       const input=(label,element)=>h('label',null,label,cloneElement(element,{'aria-label':label}))
       return h(wide?'main':'div',{className:wide?'ce-page ce-review':'ce-panel'},
-        h('header',null,h('h2',null,task?.title??'新建代码提取'),wide?btn('返回对话',switchView,{disabled:busy}) : task&&btn('展开审阅',switchView,{disabled:busy})),
+        h('header',null,h('h2',null,task?.title??'新建代码提取'),h('div',{className:'ce-actions'},btn('模型配置',()=>setModelsOpen(true)),wide?btn('返回对话',switchView,{disabled:busy}) : task&&btn('展开审阅',switchView,{disabled:busy}))),
+        modelsOpen&&h(ModelSettings,{onClose:()=>setModelsOpen(false)}),
         h('p',{className:'ce-muted'},'一个任务对应一个代码仓，文档可选。'),
         h('nav',{'aria-label':'代码提取步骤'},steps.map(([n,label])=>btn(`${n} ${label}`,()=>n>=5?openCodeReview(task,{5:'schema',6:'quality',7:'facts'}[n]):setStep(n),{'aria-current':currentStep===n?'step':undefined,disabled:n>1&&!task||n===3&&!task?.input||n===4&&task?.stage!=='prepared'||n>=5&&!task?.ontology?.schemaReady,key:n}))),
         error&&h('p',{className:'ce-error',role:'alert'},error),notice&&h('p',{role:'status',className:'ce-notice'},notice),

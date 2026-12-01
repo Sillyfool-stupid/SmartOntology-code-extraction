@@ -175,6 +175,8 @@
 
 模型配置和文档解析通过明确的服务适配层复用。优先使用已有公开能力；如需提取共用内部函数，先验证对现有调用的兼容性，避免复制出两套解析规则，或让新任务直接写入案例表。复用方案需在实施时确认，不能假定当前内部 Python 模块已是独立服务接口。
 
+代码抽取增加独立的模型路由，只保存 DSH 已配置的 Provider 与模型 ID，不复制 Base URL 或 API Key。文档事实抽取和本体抽取可分别选择模型，未配置时回退到 DSH 默认模型；运行记录和缓存指纹保留实际模型来源、Provider 与模型 ID。页面提供按用途测试连接的入口，由后端使用实际 JSON 请求验证认证、模型名、流式/非流式响应和 JSON 输出。
+
 拟定接口：
 
 | 接口 | 用途 |
@@ -192,6 +194,9 @@
 | PATCH /code-extractions/:id/prompts/:revision | 保存提示词草稿，带版本号防止覆盖并发编辑。 |
 | POST /code-extractions/:id/prompts/:revision/confirm | 确认当前输入对应的提示词版本。 |
 | POST /code-extractions/:id/documents/skip | 明确跳过文档背景，保存原因及准备完成记录。 |
+| GET /code-extractions/models | 读取 DSH Provider、模型目录与当前代码抽取路由。 |
+| PUT /code-extractions/model-config | 保存文档事实与本体抽取的模型选择。 |
+| POST /code-extractions/model-test | 按用途测试指定模型连接和 JSON 输出。 |
 
 以上路径均在前述接口前缀下，沿用当前应用认证；服务端校验任务归属、关联会话、路径范围和输入版本。文档原件与解析预览通过任务所属接口读取，不向前端暴露服务端任意文件读取能力。
 

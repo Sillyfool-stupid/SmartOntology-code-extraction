@@ -36,6 +36,35 @@ test('DSH model selection shares endpoint and credential, including rotation for
   await assert.rejects(models.resolve(), /OpenAI Chat Completions/)
 })
 
+test('model service lists configured models and probes a pinned model', async t => {
+  const original = globalThis.fetch
+  t.after(() => { globalThis.fetch = original })
+  const requests = []
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, body: JSON.parse(options.body) })
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' }, finish_reason: 'stop' }] }),
+      { headers: { 'Content-Type': 'application/json' } })
+  }
+  const profile = { api: 'openai-completions', baseURL: 'https://models.example/v1', apiKeyEnv: 'gateway_key',
+    models: [{ id: 'alpha' }, { id: 'beta' }] }
+  const models = createModelService({
+    agentDefaultModel: { currentSelection: () => ({ provider: 'gateway', model: 'alpha' }) },
+    llm: { listConfigurableProviders: () => [{ provider: 'gateway', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'gateway'] }] },
+    settings: { describe: () => [{ ns: 'llm-pi-ai', value: { providers: { gateway: profile } } }] },
+    credentials: { resolve: async () => ({ value: 'key' }) },
+  })
+  const catalog = await models.list()
+  const gateway = catalog.providers.find(item => item.provider === 'gateway')
+  assert.deepEqual(gateway.models.map(item => item.id), ['alpha', 'beta'])
+  assert.deepEqual(catalog.defaultSelection, { source: 'dsh', provider: 'gateway', model: 'alpha' })
+  const result = await models.test({ source: 'dsh', provider: 'gateway', model: 'beta' }, { stream: false })
+  assert.equal(result.ok, true)
+  assert.equal(result.provider, 'gateway')
+  assert.equal(requests[0].body.model, 'beta')
+  assert.equal(requests[0].body.stream, false)
+  assert.equal(requests[0].body.max_tokens, 64)
+})
+
 test('instance graph uses effective RDF types and preserves distinct instance and class nodes', () => {
   const type = '<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>'
   const step = 'urn:fixture:Step', external = 'urn:external:Placed', related = 'urn:fixture:related'

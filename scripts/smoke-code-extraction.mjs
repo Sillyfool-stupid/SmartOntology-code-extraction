@@ -50,6 +50,20 @@ try {
   await page.getByRole('button',{name:/^(Continue|继续)$/}).click({timeout:5000}).catch(()=>{})
   // The sidebar label may be implemented as a button or another navigation element.
   await page.getByText('代码提取',{exact:true}).first().click()
+  await page.getByRole('button',{name:'模型配置',exact:true}).click()
+  const modelDialog=page.getByRole('dialog',{name:'代码提取模型配置'})
+  await modelDialog.getByLabel('文档事实模型供应商').selectOption({label:'环境变量模型'})
+  assert.equal(await modelDialog.getByLabel('文档事实模型 ID').inputValue(),'fixture')
+  await modelDialog.getByRole('button',{name:'测试连接',exact:true}).first().click()
+  await modelDialog.locator('.ce-model-role').first().getByText(/连接成功/).waitFor()
+  await modelDialog.getByLabel('本体抽取模型供应商').selectOption({label:'环境变量模型'})
+  await modelDialog.getByRole('button',{name:'测试连接',exact:true}).nth(1).click()
+  await modelDialog.locator('.ce-model-role').nth(1).getByText(/连接成功/).waitFor()
+  if(process.env.SMART_ONTOLOGY_SCREENSHOT)await page.screenshot({path:process.env.SMART_ONTOLOGY_SCREENSHOT.replace('.png','-models.png')})
+  await modelDialog.getByRole('button',{name:'保存模型配置',exact:true}).click()
+  const modelRouting=await page.evaluate(async()=> (await (await fetch('/api/smart-ontology/code-extractions/models')).json()).routing)
+  assert.equal(modelRouting.document.source,'environment')
+  assert.equal(modelRouting.ontology.source,'environment')
   await page.getByRole('button',{name:'新建代码提取',exact:true}).click()
   await page.getByLabel('提取名称',{exact:true}).fill('订单代码提取')
   await page.getByLabel('提取说明（可选）',{exact:true}).fill('梳理订单与支付的功能关系')
@@ -132,6 +146,6 @@ try {
   await page.getByRole('button',{name:'建立案例',exact:true}).click()
   await page.getByRole('heading',{name:'兼容性案例',exact:true}).waitFor()
   assert.equal(errors.length,0,errors.join('\n'))
-  console.log(`Verified authenticated plugin startup, separate entry and case compatibility, repository scan, document upload${process.env.SMART_ONTOLOGY_TEST_DOCUMENT_PARSER==='1'?' including real PDF/DOCX parsing':''}, generation, editing, confirmation, full-width review, refresh persistence and no-document skip without model calls.`)
+  console.log(`Verified authenticated plugin startup, model routing and connectivity checks, separate entry and case compatibility, repository scan, document upload${process.env.SMART_ONTOLOGY_TEST_DOCUMENT_PARSER==='1'?' including real PDF/DOCX parsing':''}, generation, editing, confirmation, full-width review, refresh persistence and no-document skip without model calls.`)
 } catch(error) {console.error(output.replace(/\?token=\S+/g,'?token=[test-token]'));if(page){console.error((await page.locator('body').innerText()).slice(-7000));if(process.env.SMART_ONTOLOGY_SCREENSHOT)await page.screenshot({path:process.env.SMART_ONTOLOGY_SCREENSHOT,fullPage:true})}throw error}
 finally {await browser?.close();server.kill();await new Promise(resolve=>{if(server.exitCode!==null)resolve();else{server.once('exit',resolve);setTimeout(resolve,5000).unref()}});model.close();rmSync(temp,{recursive:true,force:true})}

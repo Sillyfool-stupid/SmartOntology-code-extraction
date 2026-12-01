@@ -39,6 +39,12 @@
 .ce-directory-list { list-style:none; padding:0; margin:.5rem 0; height:260px; overflow:auto; border:1px solid var(--ce-line); border-radius:.4rem; }
 .ce-directory-list li { padding:.2rem .4rem; }
 .ce-directory-list button { width:100%; text-align:left; }
-@media(max-width:600px) { .ce-task-list>li { flex-wrap:wrap; } .ce-panel { padding:.75rem; } }
+.ce-model-dialog { width:min(760px,calc(100vw - 2rem)); }
+.ce-model-role { border-top:1px solid var(--ce-line); padding-top:.7rem; margin-top:.7rem; }
+.ce-model-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:.65rem; align-items:end; }
+.ce-model-row label { min-width:0; margin:.35rem 0; }
+.ce-model-test { display:flex; flex-direction:column; align-items:flex-start; gap:.35rem; padding-bottom:.2rem; }
+.ce-model-test small { overflow-wrap:anywhere; }
+@media(max-width:600px) { .ce-task-list>li { flex-wrap:wrap; } .ce-panel { padding:.75rem; } .ce-model-row { grid-template-columns:1fr; } }
 
 :is(.ce-page,.ce-panel) select { color:inherit; background:Canvas; border:1px solid var(--ce-line); border-radius:.4rem; padding:.6rem; font:inherit; }

@@ -23,6 +23,19 @@ function environmentModel(expected) {
   return { source: 'environment', provider: null, model, url: baseURL(url), key }
 }
 
+function providerConfig(ctx, route, sections = ctx?.settings?.describe?.() ?? []) {
+  const section = sections.find(entry => entry.ns === route?.settingsNs)?.value
+  return route?.settingsPath?.reduce((value, segment) => value?.[segment], section)
+}
+
+function providerModels(config, selectedModel) {
+  const rows = (Array.isArray(config?.models) ? config.models : [])
+    .map(item => typeof item === 'string' ? { id: item } : item)
+    .filter(item => item && typeof item.id === 'string' && item.id)
+  if (selectedModel && !rows.some(item => item.id === selectedModel)) rows.push({ id: selectedModel })
+  return rows.map(item => ({ id: item.id, label: item.label ?? item.name ?? item.id }))
+}
+
 export function modelIdentity({ source, provider, model }) {
   return { source, provider, model }
 }
@@ -42,9 +55,8 @@ export function createModelService(ctx) {
     }
     const { provider, model } = selection
     const route = ctx.llm.listConfigurableProviders().find(entry => entry.provider === provider)
-    if (route?.settingsNs === 'llm-pi-ai' || provider === official) {
-      const section = ctx.settings.describe().find(entry => entry.ns === route?.settingsNs)?.value
-      const config = route?.settingsPath.reduce((value, segment) => value?.[segment], section)
+    const config = providerConfig(ctx, route)
+    if (config?.api === 'openai-completions' || provider === official) {
       if (provider === official && (!config?.baseURL || /^https:\/\/api\.deepseek\.com(?:\/anthropic)?\/?$/.test(config.baseURL))) {
         const key = (await ctx.credentials.resolve(config?.apiKeyEnv ?? 'DEEPSEEK_API_KEY'))?.value
         if (key) return { source: 'dsh', provider, model, url: 'https://api.deepseek.com', key }
@@ -62,12 +74,64 @@ export function createModelService(ctx) {
     throw new CaseError(unavailable, 409)
   }
 
-  async function status() {
-    try { return { ready: true, ...modelIdentity(await resolve()) } }
+  async function list() {
+    const sections = ctx?.settings?.describe?.() ?? []
+    const selection = ctx?.agentDefaultModel?.currentSelection?.() ?? null
+    const routes = [...(ctx?.llm?.listConfigurableProviders?.() ?? [])]
+    if (!routes.some(route => route.provider === official)) routes.push({ provider: official, label: 'DeepSeek' })
+    const providers = routes.map(route => {
+      const config = providerConfig(ctx, route, sections)
+      return {
+        source: 'dsh',
+        provider: route.provider,
+        label: config?.label ?? config?.name ?? route.label ?? route.provider,
+        api: config?.api ?? null,
+        compatible: route.provider === official || config?.api === 'openai-completions',
+        models: providerModels(config, selection?.provider === route.provider ? selection.model : null),
+      }
+    })
+    let environment = null
+    try { environment = environmentModel() } catch {}
+    if (environment) providers.push({
+      source: 'environment', provider: 'environment', label: '环境变量模型',
+      api: 'openai-completions', compatible: true,
+      models: [{ id: environment.model, label: environment.model }],
+    })
+    return {
+      providers,
+      defaultSelection: selection?.provider
+        ? { source: 'dsh', provider: selection.provider, model: selection.model }
+        : environment ? { source: 'environment', provider: 'environment', model: environment.model } : null,
+    }
+  }
+
+  async function test(selection, options = {}) {
+    const started = Date.now()
+    const model = await resolve(selection)
+    await modelJson(
+      'You are a model connectivity probe. Return only one valid JSON object and no Markdown.',
+      { probe: 'connectivity' }, options.signal, model,
+      {
+        maxTokens: 64,
+        timeoutMs: options.timeoutMs ?? 20000,
+        stream: options.stream !== false,
+        ...(/^deepseek-v4/i.test(model.model) ? { thinking: { type: 'disabled' } } : {}),
+      },
+    )
+    return {
+      ok: true,
+      latencyMs: Date.now() - started,
+      message: '连接成功，模型返回有效 JSON',
+      ...modelIdentity(model),
+    }
+  }
+
+  async function status(pinned) {
+    try { return { ready: true, ...modelIdentity(await resolve(pinned)) } }
     catch (error) { return { ready: false, error: error instanceof CaseError ? error.message : '无法读取 DSH 模型配置。' } }
   }
 
-  return { resolve, status }
+  return { resolve, status, list, test }
 }
 
 export async function modelFetch(url, options) {
@@ -105,7 +169,7 @@ export async function modelJson(system, data, signal, { url, model, key }, optio
     method: 'POST', redirect: 'error', signal: requestSignal, timeoutMs,
     headers: { 'Content-Type': 'application/json', ...(key && { Authorization: `Bearer ${key}` }) },
     body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(data) }],
-      temperature: 0.1, stream: true, max_tokens: options.maxTokens ?? 8192, ...(options.thinking && {thinking:options.thinking}) }),
+      temperature: 0.1, stream: options.stream ?? true, max_tokens: options.maxTokens ?? 8192, ...(options.thinking && {thinking:options.thinking}) }),
   })
   if (!response.ok) throw new CaseError(`模型请求失败（HTTP ${response.status}）`, 502)
   let value, finish, usage

@@ -155,14 +155,14 @@ export class CodeOntology {
     if(!Number.isSafeInteger(config.concurrency)||config.concurrency<1||config.concurrency>4)throw new CaseError('并发数须为 1 至 4')
     if(config.inputBudget+config.outputTokens+1024>config.contextTokens)throw new CaseError('输入预算、输出预算及安全余量不能超过模型上下文窗口')
     const engine=await joernStatus();if(!engine.ready)throw new CaseError(engine.error,409)
-    const resolved=await this.service.models.resolve()
+    const resolved=await (this.service.resolveModel ? this.service.resolveModel('ontology') : this.service.models.resolve())
     const promptRevision=task.result.promptId?task.prompts.find(p=>p.id===task.result.promptId):null
     const background=promptRevision?.text??''
     const documentCandidates=promptRevision?.candidateItems??[]
     const prompts={schema:prompt('schema'),align:prompt('align'),facts:prompt('facts')}
     if(bytes({background,system:prompts.schema})+2000>config.inputBudget)throw new CaseError('背景提示词超过本轮输入预算，请精简提示词或调大预算')
     const semanticConfig={view:config.view,language:config.language,contextTokens:config.contextTokens,inputBudget:config.inputBudget,outputTokens:config.outputTokens}
-    const fingerprint=digest(JSON.stringify({input:task.input,config:semanticConfig,engine:engine.version,prompts,background,documentCandidates,model:{url:resolved.url,model:resolved.model}}))
+    const fingerprint=digest(JSON.stringify({input:task.input,config:semanticConfig,engine:engine.version,prompts,background,documentCandidates,model:{source:resolved.source,provider:resolved.provider??null,url:resolved.url,model:resolved.model}}))
     const same=task.ontology?.fingerprint===fingerprint
     const session=same?task.ontology.session:`code-${task.id}-${randomUUID().slice(0,8)}`
     const root=same?task.ontology.root:join(this.service.directory,'ontology',task.id,randomUUID())
@@ -263,7 +263,7 @@ export class CodeOntology {
     const controller=priorController??new AbortController();this.controllers.set(spec.session,controller)
     signal=AbortSignal.any([signal,controller.signal]);signal.throwIfAborted()
     spec.config.traceDirectory=join(spec.root,'requests')
-    const checkpoint=join(spec.root,`${request.mode}-${digest(JSON.stringify({model:{url:model.url,model:model.model},ttl:request.ttl??'',prompts:spec.prompts,config:spec.config}))}.json`)
+    const checkpoint=join(spec.root,`${request.mode}-${digest(JSON.stringify({model:{source:model.source,provider:model.provider??null,url:model.url,model:model.model},ttl:request.ttl??'',prompts:spec.prompts,config:spec.config}))}.json`)
     const state=existsSync(checkpoint)?JSON.parse(readFileSync(checkpoint,'utf8')):{completed:{},items:[],facts:[],unresolved:[],conflicts:[]}
     const anchors=spec.packs.map(p=>({id:p.id,materialId:p.materialId,locator:p.locator,quote:p.text.slice(0,1000)}))
     const record=()=>save(checkpoint,state)

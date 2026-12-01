@@ -253,3 +253,28 @@ test('persisted interrupted work becomes retryable when the service restarts',as
   assert.equal(restored.scan.status,'failed');assert.match(restored.scan.error,/重启/)
   assert.equal(restored.runs[0].status,'failed')
 })
+
+test('code extraction persists independent document and ontology model routes',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'code-model-routing-'))
+  const seen=[]
+  const models={resolve:async selection=>{
+    seen.push(selection)
+    return {source:selection?.source??'environment',provider:selection?.provider??null,model:selection?.model??'default',url:'http://fixture',key:''}
+  }}
+  const service=new ExtractionService(join(root,'data'),models)
+  t.after(async()=>{await service.close();rmSync(root,{recursive:true,force:true})})
+  assert.deepEqual(service.modelRouting(),{version:1,document:null,ontology:null})
+  const routing=service.setModelRouting({
+    document:{source:'dsh',provider:'gateway',model:'doc-model'},
+    ontology:{source:'dsh',provider:'gateway',model:'onto-model'},
+  })
+  assert.equal(routing.document.model,'doc-model')
+  assert.equal(routing.ontology.model,'onto-model')
+  await service.resolveModel('document')
+  await service.resolveModel('ontology')
+  assert.deepEqual(seen,[
+    {source:'dsh',provider:'gateway',model:'doc-model'},
+    {source:'dsh',provider:'gateway',model:'onto-model'},
+  ])
+  assert.throws(()=>service.setModelRouting({document:{provider:'',model:'bad'}}),/供应商/)
+})

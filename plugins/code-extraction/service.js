@@ -9,9 +9,11 @@ import { modelIdentity, modelJson } from '../workbench/models.js'
 import { pythonCommand } from '../workbench/engines/ontocast.js'
 import { hash, limits, validateRepository, scanRepository, readRepositoryDocument, validateDocument } from './repository.js'
 import { buildDocumentCandidates, renderCandidateTurtle } from './candidates.js'
+import { ModelRoutingStore } from './model-routing.js'
 
 const now = () => new Date().toISOString()
 const active = job => job && ['queued', 'scanning', 'parsing', 'generating'].includes(job.status)
+const modelRoles = new Set(['document', 'ontology'])
 const documentTimeoutMs = () => {
   const configured = Number(process.env.SMART_ONTOLOGY_DOCUMENT_TIMEOUT_MS)
   return Number.isSafeInteger(configured) && configured >= 60000 ? configured : 600000
@@ -74,8 +76,9 @@ const documentPython = () => process.env.SMART_ONTOLOGY_PYTHON ?? (process.platf
 const parseDocuments = (request,signal) => pythonCommand(request,signal,documentPython())
 
 export class ExtractionService {
-  constructor(directory, models, { parse = parseDocuments, ask = modelJson } = {}) {
+  constructor(directory, models, { parse = parseDocuments, ask = modelJson, routing = new ModelRoutingStore(directory) } = {}) {
     this.directory = directory; this.models = models; this.parse = parse; this.ask = ask
+    this.routing = routing
     this.blobs = join(directory, 'documents'); mkdirSync(this.blobs, { recursive: true })
     this.db = new DatabaseSync(join(directory, 'tasks.sqlite'))
     this.db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, session TEXT UNIQUE NOT NULL, data TEXT NOT NULL)')
@@ -85,6 +88,12 @@ export class ExtractionService {
       for (const job of [task.scan, ...task.runs]) if (active(job)) { job.status = 'failed'; job.error = '服务重启中断处理，请重试。' }
       this.save(task)
     }
+  }
+  modelRouting() { return this.routing.read() }
+  setModelRouting(input) { return this.routing.save(input) }
+  resolveModel(role) {
+    if (!modelRoles.has(role)) throw new CaseError('未知的模型用途', 400)
+    return this.models.resolve(this.modelRouting()[role] ?? undefined)
   }
   save(task) { task.updatedAt = now(); this.db.prepare('INSERT INTO tasks VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(task.id, task.session, JSON.stringify(task)); return task }
   require(id) { const row = this.db.prepare('SELECT data FROM tasks WHERE id=?').get(identity(id)); if (!row) throw new CaseError('找不到代码提取任务', 404); return JSON.parse(row.data) }
@@ -215,7 +224,7 @@ export class ExtractionService {
         if (parsed.some(d=>d.status === 'failed' || d.gaps?.length)) { update({ status: 'needs_attention', finishedAt: now() }); return }
       }
       signal.throwIfAborted()
-      const model = await this.models.resolve()
+      const model = await this.resolveModel('document')
       update({ status: 'generating', model: modelIdentity(model) })
       const records = parsed.flatMap(d=>d.records ?? [])
       const units = []

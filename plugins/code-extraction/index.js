@@ -68,7 +68,7 @@ export function apply(ctx) {
     if (request.method === 'GET') {
       if (!query.has('session')) return json({ tasks: service.list() })
       const task = service.fromSession(identity(query.get('session')))
-      return json({ task: task ? { ...service.view(task, query.has('detail')), ontology: ontology.view(task) } : null, model: await models.status(), extensions, limits })
+      return json({ task: task ? { ...service.view(task, query.has('detail')), ontology: ontology.view(task) } : null, model: await models.status(), routing: service.modelRouting(), extensions, limits })
     }
     if (!request.headers.get('content-type')?.startsWith('application/json')) throw new CaseError('请求必须为 JSON',415)
     const input = await request.json().catch(()=>null)
@@ -96,6 +96,25 @@ export function apply(ctx) {
       default: throw new CaseError('未知的代码提取操作')
     }
     return json({ task: view(result) })
+  }) })
+  ctx.connection.fetch.register({ path: `${api}/models`, methods: ['GET'], requestBody: 'buffered', fetch: safe(async () => json({
+    ...(await models.list()),
+    routing: service.modelRouting(),
+  })) })
+  ctx.connection.fetch.register({ path: `${api}/model-config`, methods: ['PUT'], requestBody: 'buffered', fetch: safe(async request => {
+    if (!request.headers.get('content-type')?.startsWith('application/json')) throw new CaseError('请求必须为 JSON', 415)
+    const input = await request.json().catch(() => null)
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new CaseError('请求格式错误')
+    return json({ routing: service.setModelRouting(input), model: await models.status() })
+  }) })
+  ctx.connection.fetch.register({ path: `${api}/model-test`, methods: ['POST'], requestBody: 'buffered', fetch: safe(async request => {
+    if (!request.headers.get('content-type')?.startsWith('application/json')) throw new CaseError('请求必须为 JSON', 415)
+    const input = await request.json().catch(() => null)
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new CaseError('请求格式错误')
+    const target = input.target
+    if (!['document', 'ontology'].includes(target)) throw new CaseError('测试用途无效')
+    const selection = Object.hasOwn(input, 'selection') ? input.selection : service.modelRouting()[target]
+    return json(await models.test(selection, { signal: request.signal, stream: target === 'document' }))
   }) })
   ctx.connection.fetch.register({ path: `${api}/engine`, methods: ['GET'], requestBody: 'buffered', fetch: safe(async () => json(await joernStatus())) })
   ctx.connection.fetch.register({ path: `${api}/schema.ttl`, methods: ['GET'], requestBody: 'buffered', fetch: safe(async request => {

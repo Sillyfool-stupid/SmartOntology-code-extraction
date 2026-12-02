@@ -7,6 +7,7 @@ import { ontogpt } from './engines/ontogpt.js'
 import { semantica } from './engines/semantica.js'
 import { createModelService, modelIdentity } from './models.js'
 import { flowMaterials } from './diagnosis.js'
+import { SchemaVersioning, schemaHash } from './versioning.js'
 
 const time = () => new Date().toISOString()
 
@@ -84,6 +85,7 @@ export class Runs {
   constructor(store, models = createModelService()) {
     this.store = store
     this.models = models
+    this.versions = new SchemaVersioning(store)
     const enabled = [ontocast, ...(process.env.SMART_ONTOLOGY_ONTOGPT_PYTHON ? [ontogpt] : []),
       ...(process.env.SMART_ONTOLOGY_SEMANTICA_PYTHON ? [semantica] : [])]
     this.engines = new Map(enabled.map(adapter => [adapter.id, adapter]))
@@ -277,6 +279,7 @@ export class Runs {
     const summary = summarize(value)
     const extractedSchemas = new Set(value.runs.filter(run => run.mode === 'facts' && run.status === 'succeeded').map(run => run.schemaId))
     return { ...summary, semanticAssets: value.semanticAssets ?? [], flowDrafts: value.flowDrafts ?? [],
+      versionHistory: this.versions.history(caseId),
       schemas: summary.schemas.map((schema, index) => extractedSchemas.has(schema.id)
       ? { ...schema, elements: value.schemas[index].elements } : schema),
       schemaQuality: quality && quality.basis === input?.basis ? quality : null,
@@ -511,15 +514,17 @@ export class Runs {
     })
   }
 
-  async confirm(caseId, revision, signal) {
+  async confirm(caseId, revision, signal, requestedVersion) {
     const current = this.store.require(caseId)
     this.checkRevision(current, revision)
     if (!current.schemaDraft) throw new CaseError('没有可定稿的 Schema')
     const existing = current.schemas.find(item => item.revision === revision)
     if (existing) return current
-    const id = randomUUID()
-    const iri = `https://smart-ontology.invalid/schema/${id}`
-    const frozen = await pythonCommand({ mode: 'freeze', ttl: current.schemaDraft.ttl, iri }, signal)
+    const release = this.versions.plan(caseId, current, requestedVersion)
+    const frozen = await pythonCommand({ mode: 'freeze', ttl: current.schemaDraft.ttl, iri: release.seriesIri,
+      versionIri: release.versionIri, versionInfo: release.versionInfo, priorVersion: release.parentVersionIri,
+      compatibility: release.compatibility, created: current.createdAt, modified: release.createdAt }, signal)
+    release.schemaHash = schemaHash(frozen.ttl)
     return this.store.update(caseId, value => {
       this.checkRevision(value, revision)
       if (value.schemas.some(item => item.revision === revision)) return
@@ -529,9 +534,15 @@ export class Runs {
         gaps: quality.templates.filter(item => item.status !== 'mapped' || item.gaps?.length)
           .map(({ id, status, gap }) => ({ id, status, gap })), goal: { status: quality.goal.status, gap: quality.goal.gap },
         notes: Object.values(input.supplements) } : { status: 'not_run', notes: Object.values(input.supplements) }
-      value.schemas.push({ ...frozen, id, revision, iri, runId: current.schemaDraft.runId,
+      const schema = { ...frozen, id: release.schemaId, revision, iri: release.seriesIri,
+        versionIri: release.versionIri, versionInfo: release.versionInfo, releaseId: release.id,
+        parentReleaseId: release.parentId, parentVersionIri: release.parentVersionIri,
+        compatibility: release.compatibility, change: release.change, schemaHash: release.schemaHash,
+        sourceSnapshot: release.sourceSnapshot, runId: current.schemaDraft.runId,
         derivedFrom: current.schemaDraft.derivedFrom, fusionSources: current.schemaDraft.fusionSources ?? [],
-        approvedAt: time(), publishedAt: null, qualityAtApproval })
+        approvedAt: time(), publishedAt: null, qualityAtApproval }
+      this.versions.record({ ...release, schemaHash: schema.schemaHash })
+      value.schemas.push(schema)
     })
   }
 
@@ -546,10 +557,12 @@ export class Runs {
         throw new CaseError('仅可发布对应 Schema 的已确认产物及已审阅流程', 409)
       }
       schema.publishedAt ??= time()
+      this.versions.publish(caseId, schema.id)
       if (!assets.length && !flows.length) return
       schema.publications ??= []
       if (schema.publications.some(item => JSON.stringify([item.assets, item.flows]) === JSON.stringify([assets, flows]))) return
-      schema.publications.push({ id: randomUUID(), assets, flows, publishedAt: time() })
+      schema.publications.push({ id: randomUUID(), assets, flows, publishedAt: time(),
+        releaseId: schema.releaseId ?? null, versionIri: schema.versionIri ?? null, versionInfo: schema.versionInfo ?? null })
     })
   }
 
@@ -557,19 +570,43 @@ export class Runs {
     const value = this.store.require(caseId)
     const schema = value.schemas.find(item => item.id === schemaId && item.publishedAt)
     if (!schema) throw new CaseError('请先发布该 Schema', 404)
-    if (!['ttl', 'owl'].includes(format)) throw new CaseError('仅支持 TTL / OWL')
+    const formats = { ttl: ['turtle', 'text/turtle; charset=utf-8'], owl: ['xml', 'application/rdf+xml'],
+      jsonld: ['json-ld', 'application/ld+json'], skos: ['skos', 'text/turtle; charset=utf-8'],
+      manifest: ['manifest', 'application/ld+json'] }
+    if (!formats[format]) throw new CaseError('仅支持 TTL / OWL / JSON-LD / SKOS / Manifest')
     const publication = publicationId && schema.publications?.find(item => item.id === publicationId)
     if (publicationId && !publication) throw new CaseError('找不到该发布版本', 404)
-    return pythonCommand({ mode: 'export', ttl: schema.ttl, iri: schema.iri, derivedFrom: schema.derivedFrom,
-      ...(publication && { publicationIri: `${schema.iri}/publication/${publication.id}`,
-        assets: publication.assets.map(id => {
-          const { kind, title, content } = value.semanticAssets.find(item => item.id === id)
-          return { id, kind, title, content }
-        }),
-        flows: publication.flows.map(id => {
-          const { title, start, nodes } = value.flows.find(item => item.id === id)
-          return { id, title, start, nodes }
-        }) }),
-      format: format === 'ttl' ? 'turtle' : 'xml' }, signal)
+    const assetIds = publication?.assets ?? (format === 'skos'
+      ? (value.semanticAssets ?? []).filter(item => item.approvedAt && item.revision === schema.revision).map(item => item.id)
+      : [])
+    const assets = assetIds.map(id => {
+      const { kind, title, content } = value.semanticAssets.find(item => item.id === id)
+      return { id, kind, title, content }
+    })
+    const flows = (publication?.flows ?? []).map(id => {
+      const { title, start, nodes } = value.flows.find(item => item.id === id)
+      return { id, title, start, nodes }
+    })
+    const mediaType = formats[format][1]
+    let content
+    if (format === 'manifest') {
+      content = JSON.stringify(this.versions.has(caseId, schema.id)
+        ? this.versions.manifest(caseId, schema.id, publication && `${schema.versionIri ?? schema.iri}/publication/${publication.id}`)
+        : { '@context': { dct: 'http://purl.org/dc/terms/', owl: 'http://www.w3.org/2002/07/owl#' },
+          '@id': `${schema.versionIri ?? schema.iri}/manifest`, 'dct:isVersionOf': { '@id': schema.iri },
+          'owl:versionInfo': schema.versionInfo ?? 'legacy', 'dct:identifier': schema.id,
+          'dct:created': schema.approvedAt, 'dct:modified': schema.publishedAt }, null, 2)
+    } else {
+      const result = await pythonCommand({ mode: format === 'skos' ? 'export-skos' : 'export',
+        ttl: schema.ttl, iri: schema.iri, versionIri: schema.versionIri ?? `${schema.iri}/1.0.0`,
+        versionInfo: schema.versionInfo ?? '1.0.0', priorVersion: schema.parentVersionIri ?? null,
+        compatibility: schema.compatibility ?? 'initial', derivedFrom: schema.derivedFrom,
+        modified: schema.publishedAt ?? schema.approvedAt, created: schema.approvedAt,
+        ...(publication && { publicationIri: `${schema.versionIri ?? schema.iri}/publication/${publication.id}` }),
+        assets, flows, format: formats[format][0] }, signal)
+      content = result.content
+    }
+    if (this.versions.has(caseId, schema.id)) this.versions.artifact(caseId, schema.id, format, content, mediaType)
+    return { content, mediaType, filename: `schema-${schema.versionInfo ?? schema.id}${publication ? `-${publication.id}` : ''}.${format}` }
   }
 }

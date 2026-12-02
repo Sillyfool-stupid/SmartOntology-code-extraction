@@ -185,7 +185,11 @@ export class CodeOntology {
     signal.throwIfAborted()
     const {store,runs}=this.bridge
     let value=store.fromSession(session)
-    if(!value){value=store.create(session,{title:original.title,questions:original.description||'根据代码构建业务本体及可追溯的实例。'});store.update(value.id,c=>{c.source='code';c.codeTaskId=id;c.codeView=options.config.view})}
+    if(!value)value=store.create(session,{title:original.title,questions:original.description||'根据代码构建业务本体及可追溯的实例。'})
+    const sourceSnapshot={taskId:id,inputId:original.input,promptId:original.result?.promptId??null,
+      repository:original.repository,view:options.config.view,language:options.config.language,
+      fingerprint:original.ontology?.fingerprint??null,stats:prepared.stats}
+    value=store.update(value.id,c=>{c.source='code';c.codeTaskId=id;c.codeView=options.config.view;c.codeSnapshot=sourceSnapshot})
     const materials=[],packs=[]
     for(const file of prepared.files) {
       const contents=JSON.parse(readFileSync(file.path,'utf8'))

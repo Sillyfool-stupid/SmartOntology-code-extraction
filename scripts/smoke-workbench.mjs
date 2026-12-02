@@ -196,7 +196,7 @@ try {
     server.once('exit', code => reject(new Error(`DSH exited ${code}`)))
   })
   browser = await chromium.launch({ executablePath: process.env.SMART_ONTOLOGY_CHROME, headless: true })
-  const page = await browser.newPage({ viewport: { width: 1380, height: 950 } })
+  const page = await browser.newPage({ viewport: { width: 1380, height: 950 }, locale: 'en-US' })
   page.setDefaultTimeout(12000)
   page.on('console', message => { if (message.type() === 'error') messages.push(message.text()) })
   page.on('response', response => { if (response.status() === 404) messages.push(new URL(response.url()).pathname) })
@@ -205,9 +205,9 @@ try {
   const unauthorized = await fetch(`${origin}/api/smart-ontology`)
   assert.equal(unauthorized.status, 401)
   await page.goto(url)
-  const welcome = page.getByRole('button', { name: 'Continue', exact: true })
+  const welcome = page.getByRole('button', { name: /Continue|继续/, exact: true })
   await welcome.click({ timeout: 8000 }).catch(() => {})
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: /Settings|设置/, exact: true }).click()
   assert.equal(await page.getByRole('button', { name: /Log in with DeepSeek|Sign in to DeepSeek|Configure later/i }).count(), 0)
   await page.getByText('Models', { exact: true }).first().click()
   await page.getByRole('button', { name: 'Add model provider', exact: true }).click()
@@ -536,10 +536,12 @@ try {
   await page.getByText('最新版本的定稿质量记录', { exact: true }).click()
   await page.getByText(/S02 · 专家已补充信息/).waitFor()
   await page.getByRole('button', { name: '发布最新版本', exact: true }).click()
-  await page.getByRole('link', { name: '下载 .ttl' }).waitFor()
-  const schema = await page.request.get(new URL(await page.getByRole('link', { name: '下载 .ttl' }).getAttribute('href'), origin).href)
+  await page.getByRole('link', { name: '下载 Turtle' }).waitFor()
+  const schema = await page.request.get(new URL(await page.getByRole('link', { name: '下载 Turtle' }).getAttribute('href'), origin).href)
   assert.equal(schema.status(), 200)
-  assert.match(await schema.text(), /versionIRI/)
+  const schemaTtl = await schema.text()
+  assert.match(schemaTtl, /versionIRI/)
+  assert.match(schemaTtl, /versionInfo "1\.0\.0"/)
   console.log('Verified actual OntoCast 0.9.2 candidate generation and native RDF publication.')
   await page.getByRole('button', { name: '返回对话', exact: true }).click()
   await page.locator('button.so-header-button').waitFor()
@@ -853,16 +855,19 @@ try {
   await reviewPage.getByRole('button', { name: '发布所选本体产物' }).click()
   const published = reviewPage.locator('.so-ontology-publication a[href*="publication="]')
   await published.first().waitFor()
-  const [ttl, owl] = await Promise.all((await published.evaluateAll(links => links.map(link => link.href))).map(async uri => {
+  const publishedLinks = await published.evaluateAll(links => Object.fromEntries(links.map(link => [link.textContent, link.href])))
+  const exports = Object.fromEntries(await Promise.all(Object.entries(publishedLinks).map(async ([label, uri]) => {
     const result = await page.request.get(uri)
     assert.equal(result.status(), 200)
-    return result.text()
-  }))
-  for (const content of [ttl, owl]) {
-    for (const feature of ['versionIRI', 'swrl#', 'QueryTemplate', 'ConceptScheme', 'WorkflowTransition', '压力检查']) assert.ok(content.includes(feature), feature)
+    return [label, await result.text()]
+  })))
+  for (const content of [exports['下载 Turtle'], exports['下载 RDF/XML'], exports['下载 JSON-LD']]) {
+    for (const feature of ['versionIRI', 'versionInfo', 'swrl#', 'QueryTemplate', 'WorkflowTransition', '压力检查']) assert.ok(content.includes(feature), feature)
     for (const internal of ['MEMORY_PRIVATE_CITATION', '设备维护规程.pdf', 'urn:fixture:D1', 'synthetic maintenance fixture']) assert.ok(!content.includes(internal), internal)
   }
-  console.log('Verified workflow drafting and page evidence from an uploaded PDF, SWRL approval, bound SPARQL, SKOS, and OWL/TTL publication.')
+  for (const feature of ['ConceptScheme', 'prefLabel', 'versionInfo', '运行压力检查']) assert.ok(exports['下载 SKOS'].includes(feature), feature)
+  for (const feature of ['owl:versionInfo', 'dcat:distribution', 'so:schemaHash']) assert.ok(exports['下载 发布清单'].includes(feature), feature)
+  console.log('Verified workflow drafting and page evidence from an uploaded PDF, SWRL approval, bound SPARQL, SKOS, JSON-LD, manifest, and OWL/TTL publication.')
   if (process.env.SMART_ONTOLOGY_TEST_OCR_DIR) {
     const files = ['scan.pdf', 'inspection.docx', 'inspection.md', 'flow.png'].map(name => ({
       name, bytes: [...readFileSync(join(process.env.SMART_ONTOLOGY_TEST_OCR_DIR, name))],

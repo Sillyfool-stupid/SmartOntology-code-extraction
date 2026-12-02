@@ -9,6 +9,7 @@ import { Comparison } from '../plugins/workbench/comparison.js'
 import { Runs, summarize } from '../plugins/workbench/runs.js'
 import { createModelService } from '../plugins/workbench/models.js'
 import { instanceModel, projectInstances } from '../plugins/workbench/assets/instance-graph.js'
+import { nextVersion, releaseIri, SchemaVersioning, seriesIri } from '../plugins/workbench/versioning.js'
 
 test('DSH model selection shares endpoint and credential, including rotation for queued runs', async () => {
   const a = { provider: 'gateway', model: 'alpha' }
@@ -135,6 +136,50 @@ function caseFixture(t) {
   const value = store.create('session_a', { title: 'OCAP', questions: '原始问题' })
   return { store, id: value.id, directory }
 }
+
+test('schema releases use stable series IRIs and semantic version changes', () => {
+  const base = [{ id: 'urn:test:A', kind: 'class', label: 'A', definition: 'A' }]
+  assert.deepEqual(nextVersion(null, base), { version: '1.0.0', level: 'major', reason: 'first-release' })
+  assert.equal(nextVersion({ versionInfo: '1.0.0', elements: base },
+    [{ ...base[0], label: 'Renamed A' }]).version, '1.0.1')
+  assert.equal(nextVersion({ versionInfo: '1.0.0', elements: base },
+    [...base, { id: 'urn:test:B', kind: 'class', label: 'B', definition: 'B' }]).version, '1.1.0')
+  assert.equal(nextVersion({ versionInfo: '1.0.0', elements: base }, []).version, '2.0.0')
+  assert.equal(nextVersion({ versionInfo: '1.0.0', elements: base }, base, '2.0.0').version, '2.0.0')
+  assert.throws(() => nextVersion({ versionInfo: '1.0.0', elements: base }, base, '1.0.0'), /大于/)
+})
+
+test('schema version registry stores parents, channels, manifests, and content-addressed artifacts', t => {
+  const { store, id } = caseFixture(t)
+  const versioning = new SchemaVersioning(store)
+  const draft = {
+    ttl: '@prefix owl: <http://www.w3.org/2002/07/owl#> . <urn:test:A> a owl:Class .',
+    elements: [{ id: 'urn:test:A', kind: 'class', label: 'A', definition: 'A' }],
+    revision: 'revision-one', runId: 'run-one',
+  }
+  const first = versioning.record(versioning.plan(id, { schemaDraft: draft, schemas: [],
+    input: { id: 'input-one', question: 'question-one', materials: ['material-one'] }, runs: [] }))
+  assert.equal(first.seriesIri, seriesIri(id))
+  assert.equal(first.versionIri, releaseIri(seriesIri(id), '1.0.0'))
+  assert.equal(first.parentId, null)
+  assert.equal(versioning.latest(id).versionInfo, '1.0.0')
+  const second = versioning.record(versioning.plan(id, { schemaDraft: { ...draft, revision: 'revision-two',
+    ttl: draft.ttl.replace('Class', 'Class . <urn:test:B> a owl:Class'),
+    elements: [...draft.elements, { id: 'urn:test:B', kind: 'class', label: 'B', definition: 'B' }] },
+  schemas: [{ id: first.schemaId, elements: draft.elements }],
+  input: { id: 'input-two', question: 'question-one', materials: ['material-one'] }, runs: [] }))
+  assert.equal(second.versionInfo, '1.1.0')
+  assert.equal(second.parentId, first.id)
+  assert.equal(versioning.history(id).length, 2)
+  versioning.artifact(id, first.schemaId, 'ttl', Buffer.from('artifact'), 'text/turtle')
+  assert.equal(store.artifact(versioning.artifacts(id, first.schemaId)[0].sha256).toString(), 'artifact')
+  versioning.publish(id, first.schemaId)
+  assert.equal(versioning.channel(id).schemaId, first.schemaId)
+  const manifest = versioning.manifest(id, first.schemaId)
+  assert.equal(manifest['owl:versionInfo'], '1.0.0')
+  assert.equal(manifest['dcat:distribution'][0].format, undefined)
+  assert.equal(manifest['dcat:distribution'][0]['dct:format'], 'text/turtle')
+})
 
 test('links existing sessions without replacing them, and freezes input revisions', t => {
   const { store, id, directory } = caseFixture(t)

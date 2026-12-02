@@ -40,7 +40,7 @@ def finish_candidate(result, records, questions, profile, plan):
 
 def run(request):
     from runtime import semantic
-    from rdflib import Graph, URIRef
+    from rdflib import Graph, Literal, URIRef, XSD
     from rdflib.namespace import DCTERMS, OWL, RDF, PROV, RDFS
 
     mode = request["mode"]
@@ -185,20 +185,39 @@ def run(request):
         combined = left + right
         return dict(ttl=combined.serialize(format="turtle"), elements=semantic.elements(combined))
     if mode == "freeze":
-        ttl = semantic.freeze(request["ttl"], request["iri"])
+        ttl = semantic.freeze(request["ttl"], request["iri"], request.get("versionIri"),
+                              request.get("versionInfo"), request.get("priorVersion"),
+                              request.get("compatibility"), request.get("created"), request.get("modified"))
         return dict(ttl=ttl, elements=semantic.elements(semantic.graph(ttl)))
+    if mode == "export-skos":
+        from semantic_assets import write_skos
+        g = Graph()
+        write_skos(g, request["iri"], request.get("versionIri", request["iri"]), request.get("versionInfo"),
+                   request.get("assets", []), request.get("created"), request.get("modified"))
+        return dict(content=g.serialize(format="turtle"))
     if mode == "export":
         g = semantic.graph(request["ttl"])
-        ontology = URIRef(request.get("publicationIri", request["iri"]))
+        ontology = URIRef(request["iri"])
+        version_iri = URIRef(request.get("versionIri") or request["iri"])
+        publication = URIRef(request["publicationIri"]) if request.get("publicationIri") else None
         if request.get("publicationIri"):
             from semantic_assets import write_publication
-
-            for predicate, obj in list(g.predicate_objects(URIRef(request["iri"]))):
-                if predicate != OWL.versionIRI:
-                    g.add((ontology, predicate, obj))
-            g.remove((URIRef(request["iri"]), None, None))
-            write_publication(g, ontology, request["assets"], request["flows"], request["iri"])
-        g.add((ontology, OWL.versionIRI, ontology))
+            write_publication(g, ontology, request["assets"], request["flows"], request["iri"], publication)
+        g.add((ontology, OWL.versionIRI, version_iri))
+        if request.get("versionInfo"):
+            g.add((ontology, OWL.versionInfo, Literal(request["versionInfo"])))
+        if request.get("priorVersion"):
+            prior = URIRef(request["priorVersion"])
+            g.add((ontology, OWL.priorVersion, prior))
+            if request.get("compatibility") == "backwardCompatible":
+                g.add((ontology, OWL.backwardCompatibleWith, prior))
+            elif request.get("compatibility") == "incompatible":
+                g.add((ontology, OWL.incompatibleWith, prior))
+        g.add((version_iri, DCTERMS.isVersionOf, ontology))
+        if request.get("created"):
+            g.add((ontology, DCTERMS.created, Literal(request["created"], datatype=XSD.dateTime)))
+        if request.get("modified"):
+            g.add((ontology, DCTERMS.modified, Literal(request["modified"], datatype=XSD.dateTime)))
         if request.get("derivedFrom"):
             g.add((ontology, DCTERMS.source, URIRef(request["derivedFrom"])))
         case_annotations = {"evidence", "question", "domainEvidence", "rangeEvidence", "domainState", "rangeState"}

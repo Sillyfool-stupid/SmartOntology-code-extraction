@@ -92,7 +92,7 @@ export function apply(ctx) {
       case 'propose-fusion': return comparison.propose(value.id, input, signal)
       case 'apply-fusion': return comparison.apply(value.id, input, signal)
       case 'undo-schema': return runs.undo(value.id, input.revision, signal)
-      case 'confirm-schema': return runs.confirm(value.id, input.revision, signal)
+      case 'confirm-schema': return runs.confirm(value.id, input.revision, signal, input.version)
       case 'publish-schema': return runs.publish(value.id, input.schemaId, input)
       case 'include-attachment': return (await includeAttachments(value, session, ctx.sessions.get(session), [input.attachment], signal)).case
       case 'include-attachments': return receipt(await includeAttachments(value, session, ctx.sessions.get(session), input.attachments, signal))
@@ -236,11 +236,11 @@ export function apply(ctx) {
         const id = identity(params.get('schema'))
         const format = params.get('format')
         const publication = params.get('publication')
-        const { content } = await runs.download(identity(params.get('case')), id, format, request.signal,
+        const { content, mediaType, filename } = await runs.download(identity(params.get('case')), id, format, request.signal,
           publication ? identity(publication) : undefined)
         return new Response(content, { headers: { ...headers,
-          'Content-Type': format === 'owl' ? 'application/rdf+xml' : 'text/turtle; charset=utf-8',
-          'Content-Disposition': `attachment; filename="schema-${id}${publication ? `-${publication}` : ''}.${format}"`,
+          'Content-Type': mediaType,
+          'Content-Disposition': `attachment; filename="${filename}"`,
         } })
       } catch (error) {
         return json({ error: error instanceof CaseError ? error.message : 'Schema 导出失败' }, error instanceof CaseError ? error.status : 500)

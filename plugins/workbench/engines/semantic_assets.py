@@ -1,11 +1,12 @@
 """Validate and publish the supported fragment of reusable ontology artifacts."""
 import itertools
+import hashlib
 import json
 import re
 import signal
 
 from pyparsing import ParseResults
-from rdflib import BNode, Graph, Literal, Namespace, RDF, RDFS, SKOS, URIRef, Variable, XSD
+from rdflib import BNode, Graph, Literal, Namespace, OWL, RDF, RDFS, SKOS, URIRef, Variable, XSD
 from rdflib.collection import Collection
 from rdflib.namespace import DCTERMS
 from rdflib.plugins.sparql.parser import parseQuery
@@ -141,6 +142,9 @@ def graph_facts(rows):
 
 
 def bounded(action):
+    if not hasattr(signal, "SIGALRM") or not hasattr(signal, "setitimer"):
+        # Windows has no interval timer that can interrupt the calling thread.
+        return action()
     def expired(*_):
         raise ValueError('执行超过 12 秒，请缩小实例范围或简化查询')
     previous = signal.signal(signal.SIGALRM, expired)
@@ -266,17 +270,59 @@ def write_rule(graph, node, atoms):
         graph.add((node, relation, items))
 
 
-def write_publication(graph, ontology, assets, flows, base):
+def concept_iri(scheme, entry):
+    key = f"{entry['label']}\0{entry['language']}".encode("utf-8")
+    return URIRef(f"{scheme}/concept/{hashlib.sha256(key).hexdigest()[:20]}")
+
+
+def write_skos(graph, base, version_iri, version_info, assets, created=None, modified=None):
+    glossaries = [item for item in assets if item["kind"] == "glossary"]
+    if not glossaries:
+        raise ValueError("没有可发布的 SKOS 术语表")
+    graph.bind("skos", SKOS)
+    graph.bind("dcterms", DCTERMS)
+    graph.bind("owl", OWL)
+    for item in glossaries:
+        scheme_series = URIRef(f"{base}/vocabulary/{item['id']}")
+        scheme = URIRef(f"{version_iri}/vocabulary/{item['id']}")
+        graph.add((scheme, RDF.type, SKOS.ConceptScheme))
+        graph.add((scheme, DCTERMS.isVersionOf, scheme_series))
+        graph.add((scheme, RDFS.label, Literal(item["title"])))
+        if version_info:
+            graph.add((scheme, OWL.versionInfo, Literal(version_info)))
+        if created:
+            graph.add((scheme, DCTERMS.created, Literal(created, datatype=XSD.dateTime)))
+        if modified:
+            graph.add((scheme, DCTERMS.modified, Literal(modified, datatype=XSD.dateTime)))
+        for entry in item["content"]["terms"]:
+            concept = concept_iri(scheme_series, entry)
+            graph.add((concept, RDF.type, SKOS.Concept))
+            graph.add((concept, SKOS.inScheme, scheme))
+            graph.add((concept, SKOS.prefLabel, Literal(entry["label"], lang=entry["language"])))
+            graph.add((concept, SKOS.definition, Literal(entry["definition"], lang=entry["language"])))
+            for label in entry["aliases"]:
+                graph.add((concept, SKOS.altLabel, Literal(label, lang=entry["language"])))
+            if entry["schemaTerm"]:
+                graph.add((concept, SO.denotes, iri(entry["schemaTerm"])))
+
+
+def write_publication(graph, ontology, assets, flows, base, publication=None):
     graph.bind('so', SO)
     graph.bind('swrl', SWRL)
     graph.bind('swrlb', SWRLB)
     graph.bind('skos', SKOS)
     elements = semantic.elements(graph)
+    owner = ontology
+    if publication:
+        owner = publication
+        graph.add((publication, RDF.type, SO.Publication))
+        graph.add((publication, DCTERMS.isVersionOf, ontology))
+        graph.add((ontology, SO.hasPublication, publication))
     if base:
-        graph.add((ontology, DCTERMS.isVersionOf, URIRef(base)))
+        graph.add((owner, DCTERMS.isVersionOf, URIRef(base)))
     for item in assets:
-        node = URIRef(f"{ontology}/artifact/{item['id']}")
-        graph.add((ontology, SO.includesArtifact, node))
+        node = URIRef(f"{owner}/artifact/{item['id']}")
+        graph.add((owner, SO.includesArtifact, node))
         graph.add((node, RDFS.label, Literal(item['title'])))
         content = item['content']
         if item['kind'] == 'rule':
@@ -289,8 +335,10 @@ def write_publication(graph, ontology, assets, flows, base):
                 graph.add((node, SO.parameter, Literal(name)))
         else:
             graph.add((node, RDF.type, SKOS.ConceptScheme))
-            for index, entry in enumerate(content['terms'], 1):
-                concept = URIRef(f'{node}/term/{index}')
+            scheme_series = URIRef(f"{base}/vocabulary/{item['id']}")
+            graph.add((node, DCTERMS.isVersionOf, scheme_series))
+            for entry in content['terms']:
+                concept = concept_iri(scheme_series, entry)
                 graph.add((concept, RDF.type, SKOS.Concept))
                 graph.add((concept, SKOS.inScheme, node))
                 graph.add((concept, SKOS.prefLabel, Literal(entry['label'], lang=entry['language'])))
@@ -300,11 +348,11 @@ def write_publication(graph, ontology, assets, flows, base):
                 if entry['schemaTerm']:
                     graph.add((concept, SO.denotes, iri(entry['schemaTerm'])))
     for flow in flows:
-        root = URIRef(f"{ontology}/flow/{flow['id']}")
+        root = URIRef(f"{owner}/flow/{flow['id']}")
         node = lambda key: URIRef(f'{root}/step/{key}')
         graph.add((root, RDF.type, SO.Workflow))
         graph.add((root, RDFS.label, Literal(flow.get('title') or '案例流程')))
-        graph.add((ontology, SO.includesArtifact, root))
+        graph.add((owner, SO.includesArtifact, root))
         graph.add((root, SO.start, node(flow['start'])))
         for step in flow['nodes'].values():
             current = node(step['id'])

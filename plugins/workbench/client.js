@@ -198,7 +198,7 @@ window.__ModuleLoader__.load({
         !isSchema && approved && h('label', null, '使用的定稿 Schema', h('select', {
           value: approved.id, disabled: busy, onChange: event => setVersion(event.target.value),
         }, c.schemas.slice().reverse().map(schema => h('option', { key: schema.id, value: schema.id },
-          `${schema.id.slice(0, 8)}${schema.id === c.schemas.at(-1).id ? ' · 最新定稿' : ''}`)))),
+          `${schema.versionInfo ? `v${schema.versionInfo}` : schema.id.slice(0, 8)}${schema.id === c.schemas.at(-1).id ? ' · 最新定稿' : ''}`)))),
         h('div', { className: 'so-actions' }, button(isSchema ? '生成候选 Schema' : '抽取实例', () => act('start-run', {
           mode, engine: chosen.id, ...(!isSchema && { schemaId: approved.id }),
         }), { className: 'so-primary', disabled: busy || !c.input || (!isSchema && !approved) || !chosen?.ready })),
@@ -1620,20 +1620,34 @@ window.__ModuleLoader__.load({
         ...workflows.map(item => ({ id: item.id, title: item.title || `流程 ${item.id.slice(0, 8)}`, label: '流程定义' }))]
       const assetIds = assets.filter(item => picked[item.id]).map(item => item.id)
       const flowIds = workflows.filter(item => picked[item.id]).map(item => item.id)
-      const download = (format, publication) => h('a', { key: format,
-        href: `${api}/schema?${new URLSearchParams({ case: c.id, schema: schema.id, format, ...(publication && { publication }) })}` }, `下载 .${format}`)
+      const labels = { ttl: 'Turtle', owl: 'RDF/XML', jsonld: 'JSON-LD', skos: 'SKOS', manifest: '发布清单' }
+      const formats = publication => ['ttl', 'owl', 'jsonld',
+        ...(assets.some(item => item.kind === 'glossary') ? ['skos'] : []), 'manifest']
+      const download = (format, publication, target = schema) => h('a', { key: format,
+        href: `${api}/schema?${new URLSearchParams({ case: c.id, schema: target.id, format, ...(publication && { publication }) })}` },
+        `下载 ${labels[format]}`)
+      const version = schema.versionInfo ? `v${schema.versionInfo}` : schema.id.slice(0, 8)
       return h('div', { className: 'so-ontology-publication' },
-        h('div', { className: 'so-actions' }, h('strong', null, `${c.schemas.length} 个已定稿版本`),
-          schema.publishedAt ? ['ttl', 'owl'].map(format => download(format))
+        h('div', { className: 'so-actions' }, h('strong', null, `${version} · ${c.schemas.length} 个已定稿版本`),
+          schema.compatibility && h('span', { className: 'so-muted' },
+            schema.compatibility === 'incompatible' ? '不兼容变更' : schema.compatibility === 'initial' ? '初始版本' : '向后兼容'),
+          schema.publishedAt ? formats().map(format => download(format))
             : button('发布最新版本', () => act('publish-schema', { schemaId: schema.id }), { disabled: busy })),
         choices.length > 0 && h('details', null, h('summary', null, '选择随本体发布的产物'),
           choices.map(item => h('label', { key: item.id }, h('input', { type: 'checkbox', checked: Boolean(picked[item.id]),
             onChange: event => setPicked({ ...picked, [item.id]: event.target.checked }) }), `${item.label} · ${item.title}`)),
           button('发布所选本体产物', () => act('publish-schema', { schemaId: schema.id, assetIds, flowIds }),
             { disabled: busy || !(assetIds.length + flowIds.length) })),
+        c.versionHistory?.length > 0 && h('details', null, h('summary', null, '版本历史'),
+          h('ul', null, c.versionHistory.slice().reverse().map(item => h('li', { key: item.id },
+            h('strong', null, `v${item.versionInfo} · ${item.status === 'published' ? '已发布' : '已定稿'}`),
+            h('span', { className: 'so-muted' }, ` · ${item.compatibility === 'incompatible' ? '不兼容' :
+              item.compatibility === 'initial' ? '初始版本' : '向后兼容'}`),
+            item.publishedAt && h('div', { className: 'so-actions' },
+              ['ttl', 'owl', 'manifest'].map(format => download(format, null, { id: item.schemaId }))))))),
         schema.publications?.length > 0 && h('ul', null, schema.publications.slice().reverse().map(item => h('li', { key: item.id },
-          h('strong', null, `发布版 ${item.id.slice(0, 8)} · ${item.assets.length + item.flows.length} 个产物`),
-          h('div', { className: 'so-actions' }, ['ttl', 'owl'].map(format => download(format, item.id)))))))
+          h('strong', null, `${item.versionInfo ? `v${item.versionInfo}` : `发布版 ${item.id.slice(0, 8)}`} · ${item.assets.length + item.flows.length} 个产物`),
+          h('div', { className: 'so-actions' }, formats(item).map(format => download(format, item.id)))))))
     }
 
     function Review({ ctx, session, code=false }) {

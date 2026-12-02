@@ -2,6 +2,7 @@ import json
 from urllib.parse import urlsplit
 from rdflib import BNode, Graph, Literal, Namespace, URIRef, RDF, RDFS, OWL, XSD, SH
 from rdflib.compare import to_canonical_graph
+from rdflib.namespace import DCTERMS
 from rdflib.util import from_n3
 
 WB = Namespace("urn:workbench:annotation:")
@@ -318,17 +319,37 @@ def _edit(g, op):
         raise ValueError("不支持的编辑")
 
 
-def freeze(ttl, iri):
+def freeze(ttl, iri, version_iri=None, version_info=None, prior_version=None, compatibility=None,
+           created=None, modified=None):
     g = graph(ttl)
     if not any(e["kind"] != "constraint" for e in elements(g)):
         raise ValueError("本体至少需要一个命名类或属性")
     dest = ident(iri)
+    versioning = {OWL.versionIRI, OWL.versionInfo, OWL.priorVersion, OWL.backwardCompatibleWith,
+                  OWL.incompatibleWith, DCTERMS.isVersionOf, DCTERMS.created, DCTERMS.modified}
     for old in list(g.subjects(RDF.type, OWL.Ontology)):
         for _, p, o in list(g.triples((old, None, None))):
             g.remove((old, p, o))
-            if p not in (OWL.versionIRI,):
+            if p not in versioning:
                 g.add((dest, p, o))
     g.add((dest, RDF.type, OWL.Ontology))
+    if version_iri:
+        version = ident(version_iri)
+        g.add((dest, OWL.versionIRI, version))
+        g.add((version, DCTERMS.isVersionOf, dest))
+    if version_info:
+        g.add((dest, OWL.versionInfo, Literal(version_info)))
+    if prior_version:
+        prior = ident(prior_version)
+        g.add((dest, OWL.priorVersion, prior))
+        if compatibility == "backwardCompatible":
+            g.add((dest, OWL.backwardCompatibleWith, prior))
+        elif compatibility == "incompatible":
+            g.add((dest, OWL.incompatibleWith, prior))
+    if created:
+        g.add((dest, DCTERMS.created, Literal(created, datatype=XSD.dateTime)))
+    if modified:
+        g.add((dest, DCTERMS.modified, Literal(modified, datatype=XSD.dateTime)))
     return g.serialize(format="turtle")
 
 

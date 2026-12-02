@@ -35,7 +35,9 @@ export function identity(value) {
 export class CaseStore {
   constructor(directory) {
     this.blobs = join(directory, 'materials')
+    this.artifacts = join(directory, 'artifacts')
     mkdirSync(this.blobs, { recursive: true, mode: 0o700 })
+    mkdirSync(this.artifacts, { recursive: true, mode: 0o700 })
     this.db = new DatabaseSync(join(directory, 'cases.sqlite'))
     this.db.exec(`
       PRAGMA journal_mode = WAL;
@@ -46,6 +48,46 @@ export class CaseStore {
         case_id TEXT NOT NULL REFERENCES cases(id)
       );
       CREATE TABLE IF NOT EXISTS drafts (session TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS schema_releases (
+        id TEXT PRIMARY KEY,
+        case_id TEXT NOT NULL,
+        schema_id TEXT NOT NULL UNIQUE,
+        series_iri TEXT NOT NULL,
+        version_iri TEXT NOT NULL UNIQUE,
+        version_info TEXT NOT NULL,
+        parent_id TEXT,
+        compatibility TEXT NOT NULL,
+        status TEXT NOT NULL,
+        schema_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        published_at TEXT,
+        metadata TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS schema_releases_case ON schema_releases(case_id, created_at);
+      CREATE TABLE IF NOT EXISTS schema_release_edges (
+        case_id TEXT NOT NULL,
+        from_id TEXT NOT NULL,
+        to_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        PRIMARY KEY (case_id, from_id, to_id, kind)
+      );
+      CREATE TABLE IF NOT EXISTS schema_artifacts (
+        id TEXT PRIMARY KEY,
+        release_id TEXT NOT NULL,
+        format TEXT NOT NULL,
+        media_type TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (release_id, format)
+      );
+      CREATE TABLE IF NOT EXISTS schema_channels (
+        case_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        release_id TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (case_id, name)
+      );
     `)
   }
 
@@ -206,6 +248,25 @@ export class CaseStore {
       }
     })
     return { case: current, files: receipts }
+  }
+
+  writeArtifact(sha256, bytes) {
+    if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) throw new CaseError('无效的产物哈希')
+    if (digest(bytes) !== sha256) throw new CaseError('产物哈希不匹配')
+    const path = join(this.artifacts, sha256)
+    const staging = join(this.artifacts, `.${randomUUID()}`)
+    writeFileSync(staging, bytes, { flag: 'wx', mode: 0o600 })
+    try { linkSync(staging, path) }
+    catch (error) { if (error.code !== 'EEXIST') throw error }
+    finally { unlinkSync(staging) }
+    return path
+  }
+
+  artifact(sha256) {
+    if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) throw new CaseError('无效的产物哈希')
+    const bytes = readFileSync(join(this.artifacts, sha256))
+    if (digest(bytes) !== sha256) throw new Error('Artifact integrity check failed')
+    return bytes
   }
 
   material(id, materialId) {

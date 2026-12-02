@@ -77,12 +77,14 @@ def review_typing(graph, records, questions, profile, coverage=None):
             'S03 的子类和 S08 的定义。术语相似不代表实现了规则、权限或可执行查询。'
         )
     review = {}
+    reviewed = False
     try:
         response = adapters.chat(profile, [
             {"role": "system", "content": system},
             {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
         ], **request_options(resolve(profile, "ontology_typing_review")))
         review = adapters.unpack_json(response["content"])
+        reviewed = True
         matched = review.get("properties", {}) if isinstance(review, dict) else {}
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
         matched = {}
@@ -94,8 +96,9 @@ def review_typing(graph, records, questions, profile, coverage=None):
         for side, predicate in SIDES.items():
             state = WB[side + "State"]
             evidence = WB[side + "Evidence"]
-            graph.remove((subject, state, None))
-            graph.remove((subject, evidence, None))
+            if reviewed:
+                graph.remove((subject, state, None))
+                graph.remove((subject, evidence, None))
             suggestion = proposal.get(side) if isinstance(proposal, dict) else None
             datatype = side == "range" and item["kind"] == "field"
             checked = check_side(graph, suggestion, datatype, classes, passages)
@@ -109,7 +112,8 @@ def review_typing(graph, records, questions, profile, coverage=None):
                     graph.add((subject, predicate if datatype or formal else includes[0], target))
                     graph.add((subject, evidence, Literal(json.dumps(citation, ensure_ascii=False))))
                     continue
-            graph.add((subject, state, Literal("pending")))
+            if reviewed:
+                graph.add((subject, state, Literal("pending")))
 
     symbols = {key: str(iri) for key, iri in classes.items()} | {key: item["id"] for key, item in properties.items()}
     bindings = review.get("bindings") if isinstance(review, dict) else None

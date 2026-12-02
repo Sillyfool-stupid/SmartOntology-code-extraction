@@ -4,7 +4,7 @@ import { CaseError, identity } from '../workbench/store.js'
 import { createModelService } from '../workbench/models.js'
 import { assertWorkspaceSession } from '../workbench/workspace-links.js'
 import { ExtractionService } from './service.js'
-import { extensions, limits } from './repository.js'
+import { extensions, limits, sourceLimits } from './repository.js'
 import { CodeOntology, joernStatus } from './ontology.js'
 import { browseDirectories } from './directories.js'
 
@@ -37,6 +37,36 @@ async function readUploads(request) {
   const result = []
   for (const file of files) { request.signal.throwIfAborted(); result.push({ name: file.name, bytes: Buffer.from(await file.arrayBuffer()) }) }
   return result
+}
+
+async function readSourceUpload(request) {
+  const max = sourceLimits.maxBytes + 4 * 1024 ** 2
+  const type = request.headers.get('content-type') ?? ''
+  if (!type.startsWith('multipart/form-data;') || !request.body) throw new CaseError('请使用文件上传表单', 415)
+  if (Number(request.headers.get('content-length')) > max) throw new CaseError('源码文件合计超过 64 MiB 上限', 413)
+  let size = 0
+  const body = request.body.pipeThrough(new TransformStream({ transform(chunk, controller) {
+    size += chunk.byteLength
+    if (size > max) throw new CaseError('源码文件合计超过 64 MiB 上限', 413)
+    controller.enqueue(chunk)
+  } }))
+  let form
+  try { form = await new Response(body, { headers: { 'Content-Type': type } }).formData() }
+  catch { throw new CaseError('无法读取上传源码，或本批文件过大') }
+  const files = form.getAll('files')
+  if (!files.length || files.length > sourceLimits.maxFiles || files.some(file => !(file instanceof File))) {
+    throw new CaseError(`请选择 1 至 ${sourceLimits.maxFiles} 个源码文件`)
+  }
+  let paths
+  try { paths = JSON.parse(String(form.get('paths') ?? '')) }
+  catch { throw new CaseError('源码文件路径信息无效') }
+  if (!Array.isArray(paths) || paths.length !== files.length) throw new CaseError('源码文件路径信息不完整')
+  return {
+    files: await Promise.all(files.map(async file => ({ name: file.name, bytes: Buffer.from(await file.arrayBuffer()) }))),
+    paths,
+    title: String(form.get('title') ?? ''),
+    description: String(form.get('description') ?? ''),
+  }
 }
 
 export function apply(ctx) {
@@ -140,6 +170,12 @@ export function apply(ctx) {
     const files = await readUploads(request)
     request.signal.throwIfAborted()
     return json({ task: service.view(service.addUploads(task.id,files,Number(query.get('version')))) })
+  }) })
+  ctx.connection.fetch.register({ path: `${api}/source-files`, methods: ['POST'], requestBody: 'streaming', fetch: safe(async request => {
+    const query = new URL(request.url).searchParams, task = current(query.get('session'))
+    const input = await readSourceUpload(request)
+    request.signal.throwIfAborted()
+    return json({ task: view(await service.uploadSource(task.id, { ...input, version: Number(query.get('version')) })) })
   }) })
   ctx.connection.fetch.register({ path: `${api}/document`, methods: ['GET'], requestBody: 'buffered', fetch: safe(async request => {
     const query = new URL(request.url).searchParams, task = current(query.get('session'))

@@ -17,6 +17,17 @@ window.__ModuleLoader__.load({
     const busyJob = job => job && ['queued','scanning','parsing','generating'].includes(job.status)
     const statusNames = { queued:'等待处理',scanning:'正在扫描',parsing:'正在解析',generating:'正在生成提示词',needs_attention:'有文档需要处理',draft_ready:'提示词待确认',confirmed:'提示词已确认',failed:'处理失败',cancelled:'已取消',success:'已完成' }
     const stageNames = { materials:'提供材料',documents:'文档与提示词',prepared:'文档准备已完成' }
+    const sourceExtensions = ['.c','.h','.cc','.cpp','.cxx','.hpp','.hxx','.java','.js','.jsx','.ts','.tsx','.mjs','.cjs','.py']
+    const sourceAccept = sourceExtensions.join(',')
+    const sourceExcluded = new Set(['.git','node_modules','.venv','venv','dist','build','coverage','__pycache__','.cache','.dsh'])
+    const sourcePathOf = file => (file.webkitRelativePath || file.name).replaceAll('\\','/')
+    const sourceAllowed = path => {
+      const parts = path.split('/')
+      return !parts.some(part => sourceExcluded.has(part.toLowerCase())) &&
+        !/^\.env(?:\.|$)/i.test(parts.at(-1) ?? '') &&
+        sourceExtensions.some(extension => path.toLowerCase().endsWith(extension))
+    }
+    const formatBytes = bytes => bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MiB` : `${(bytes / 1024).toFixed(1)} KiB`
     async function read(response) {
       if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('无法读取代码提取服务，请检查登录状态')
       const data = await response.json()
@@ -59,9 +70,9 @@ window.__ModuleLoader__.load({
       useEffect(()=>{ctx.layout.closeRightbar()},[ctx])
       useEffect(()=>{const abort=new AbortController();request('',undefined,abort.signal).then(d=>setTasks(d.tasks)).catch(e=>{if(!abort.signal.aborted)setError(e.message)});return()=>abort.abort()},[])
       async function create() {setBusy(true);try{open(ctx,await ctx.sessions.create())}catch(e){setError(e.message)}finally{setBusy(false)}}
-      return h('main',{className:'ce-page'},h('header',null,h('div',null,h('h1',null,'代码提取'),h('p',{className:'ce-muted'},'以代码仓为输入，结合文档整理功能结构，为 Schema 生成准备参考。')),h('div',{className:'ce-actions'},btn('模型配置',()=>setModelsOpen(true)),btn('新建代码提取',create,{className:'ce-primary',disabled:busy}))),
+      return h('main',{className:'ce-page'},h('header',null,h('div',null,h('h1',null,'代码提取'),h('p',{className:'ce-muted'},'以代码仓或上传源码为输入，结合文档整理功能结构，为 Schema 生成准备参考。')),h('div',{className:'ce-actions'},btn('模型配置',()=>setModelsOpen(true)),btn('新建代码提取',create,{className:'ce-primary',disabled:busy}))),
         error&&h('p',{role:'alert',className:'ce-error'},error),
-        tasks?.length ? h('ul',{className:'ce-task-list'},tasks.map(t=>h('li',{key:t.id},h('div',null,h('strong',null,t.title),h('p',{className:'ce-path'},t.repository||'尚未提供仓库路径'),h('small',null,`${stageNames[t.stage]} · ${new Date(t.updatedAt).toLocaleString()}`)),btn('继续',()=>open(ctx,t.session))))) : h('p',{className:'ce-muted'},tasks?'还没有代码提取任务，点击「新建代码提取」开始。':'正在读取任务…'),
+        tasks?.length ? h('ul',{className:'ce-task-list'},tasks.map(t=>h('li',{key:t.id},h('div',null,h('strong',null,t.title),h('p',{className:'ce-path'},t.sourceName||t.repository||'尚未提供代码来源'),h('small',null,`${t.sourceType==='upload'?'上传源码':'代码仓库'} · ${stageNames[t.stage]} · ${new Date(t.updatedAt).toLocaleString()}`)),btn('继续',()=>open(ctx,t.session))))) : h('p',{className:'ce-muted'},tasks?'还没有代码提取任务，点击「新建代码提取」开始。':'正在读取任务…'),
         modelsOpen&&h(ModelSettings,{onClose:()=>setModelsOpen(false)}))
     }
 
@@ -186,14 +197,15 @@ window.__ModuleLoader__.load({
 
     function Task({ctx,session,wide=false}) {
       const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[modelsOpen,setModelsOpen]=useState(false)
-      const [title,setTitle]=useState(''),[description,setDescription]=useState(''),[path,setPath]=useState(''),[scanEnabled,setScanEnabled]=useState(false)
+      const [title,setTitle]=useState(''),[description,setDescription]=useState(''),[path,setPath]=useState(''),[scanEnabled,setScanEnabled]=useState(false),[sourceType,setSourceType]=useState('repository')
       const step=useSyncExternalStore(subscribeSteps,()=>stepSelections.get(session))
       const setStep=value=>chooseStep(session,value)
       const [files,setFiles]=useState([]),[promptText,setPromptText]=useState(null),[details,setDetails]=useState(null)
+      const [sourceFiles,setSourceFiles]=useState([]),[sourceFeedback,setSourceFeedback]=useState('')
       const [dirty,setDirty]=useState(false)
       const [browsing,setBrowsing]=useState(false)
       const [materialFeedback,setMaterialFeedback]=useState(null)
-      const picker=useRef(null),initialized=useRef(false),lastPrompt=useRef(null),dirtyRef=useRef(false)
+      const picker=useRef(null),sourcePicker=useRef(null),sourceDirectoryPicker=useRef(null),initialized=useRef(false),lastPrompt=useRef(null),dirtyRef=useRef(false)
       const query=`?${new URLSearchParams({session})}`
       const task=data?.task
       const run=task?.runs.findLast(r=>r.input===task.input)
@@ -208,7 +220,12 @@ window.__ModuleLoader__.load({
         async function refresh() {
           try {
             const d=await request(query,undefined,abort.signal);if(abort.signal.aborted)return;setData(d)
-            if(d.task&&(!initialized.current||!dirtyRef.current)){setTitle(d.task.title);setDescription(d.task.description);setPath(d.task.repository?.path??'');setScanEnabled(d.task.scanEnabled);initialized.current=true}
+            if(d.task&&(!initialized.current||!dirtyRef.current)){
+              setTitle(d.task.title);setDescription(d.task.description)
+              setSourceType(d.task.sourceType??(d.task.repository?.source==='upload'?'upload':'repository'))
+              setPath(d.task.repository?.source==='upload'?'':d.task.repository?.path??'')
+              setScanEnabled(d.task.scanEnabled);initialized.current=true
+            }
           } catch(e){if(!abort.signal.aborted)setError(e.message)}
         }
         void refresh();const timer=setInterval(refresh,2200);return()=>{abort.abort();clearInterval(timer)}
@@ -219,44 +236,99 @@ window.__ModuleLoader__.load({
         try {const d=await request('',{action,session,version:task?.version,...fields});setData(prev=>({...prev,...d}));return d.task}
         catch(e){if(action==='save-materials')setMaterialFeedback({error:true,text:e.message});else setError(e.message);return null}finally{setBusy(false)}
       }
-      async function saveMaterials(){const saved=await act('save-materials',{title,description,path,scanEnabled});if(saved){setPath(saved.repository.path);setDirty(false);dirtyRef.current=false;setMaterialFeedback({text:'仓库路径已校验，材料设置已保存。'})}return saved}
+      async function saveMaterials(){
+        const saved=await act('save-materials',{title,description,path,scanEnabled,sourceType})
+        if(saved){
+          setSourceType(saved.sourceType??sourceType)
+          setPath(saved.repository?.source==='upload'?'':saved.repository?.path??'')
+          setDirty(false);dirtyRef.current=false
+          setMaterialFeedback({text:saved.sourceType==='upload'?'源码任务设置已保存。':'仓库路径已校验，材料设置已保存。'})
+        }
+        return saved
+      }
       async function next(){if(dirty){setError('请先校验并保存材料设置，再确认本轮输入。');return}if(task.scanEnabled&&task.scan?.status!=='success'){if(await act('scan'))setNotice('正在扫描，请核对扫描结果后再次确认材料。');return}const result=await act('confirm-input');if(result){setStep(3);setDetails(null)}}
       async function upload(){setBusy(true);setError('');try{const form=new FormData();for(const f of files)form.append('files',f);const result=await read(await fetch(`${api}/documents${query}&version=${task.version}`,{method:'POST',body:form}));setData(prev=>({...prev,...result}));setFiles([]);setNotice('文档已上传，请确认本轮输入。')}catch(e){setError(e.message)}finally{setBusy(false)}}
+      function chooseSourceFiles(event) {
+        const accepted=[],skipped=[]
+        for(const file of [...event.target.files]){
+          const relativePath=sourcePathOf(file)
+          if(!sourceAllowed(relativePath)||file.size>4*1024**2)skipped.push(relativePath)
+          else accepted.push({file,path:relativePath})
+        }
+        setSourceFiles(previous=>{
+          const rows=new Map(previous.map(row=>[row.path,row]))
+          for(const row of accepted)rows.set(row.path,row)
+          return [...rows.values()]
+        })
+        setSourceFeedback(skipped.length?`已忽略 ${skipped.length} 个不支持或超过 4 MiB 的文件。`:`已选择 ${accepted.length} 个源码文件。`)
+        event.target.value=''
+      }
+      async function uploadSource(){
+        setBusy(true);setError('');setNotice('')
+        try{
+          const form=new FormData()
+          for(const row of sourceFiles)form.append('files',row.file,row.file.name)
+          form.append('paths',JSON.stringify(sourceFiles.map(row=>row.path)))
+          form.append('title',title)
+          form.append('description',description)
+          const result=await read(await fetch(`${api}/source-files${query}&version=${task.version}`,{method:'POST',body:form}))
+          setData(previous=>({...previous,...result}))
+          setSourceType('upload');setPath('');setScanEnabled(false);setSourceFiles([])
+          setDirty(false);dirtyRef.current=false;setSourceFeedback('')
+          setNotice('源码已上传并保存，可以确认本轮输入。')
+        }catch(e){setError(e.message)}finally{setBusy(false)}
+      }
       function edit(setter,value){setMaterialFeedback(null);setter(value);setDirty(true);dirtyRef.current=true}
+      function changeSourceType(value){if(value===sourceType)return;edit(setSourceType,value);if(value==='upload')edit(setScanEnabled,false);setSourceFeedback('')}
       async function switchView(){if(dirty&&!await saveMaterials())return;if(prompt&&!prompt.confirmedAt&&promptText!==null&&promptText!==prompt.text){if(!await act('save-prompt',{promptId:prompt.id,promptVersion:prompt.version,text:promptText}))return;setPromptText(null)}if(wide){ctx.layout.selectPanel(null);ctx.sidebarRight.openTab(kind)}else{ctx.layout.closeRightbar();ctx.layout.selectPanel(review)}}
       const noDocuments=task?.snapshots.find(s=>s.id===task.input)?.documentCount===0
+      const uploadedSource=task?.sourceType==='upload'&&task.repository?.source==='upload'
+      const sourceReady=sourceType==='repository'?!!task?.repository&&task.repository.source!=='upload':uploadedSource
       async function preview(){setBusy(true);setError('');try{const result=await request(`${query}&detail=1`);setDetails(result.task)}catch(e){setError(e.message)}finally{setBusy(false)}}
       const input=(label,element)=>h('label',null,label,cloneElement(element,{'aria-label':label}))
       return h(wide?'main':'div',{className:wide?'ce-page ce-review':'ce-panel'},
         h('header',null,h('h2',null,task?.title??'新建代码提取'),h('div',{className:'ce-actions'},btn('模型配置',()=>setModelsOpen(true)),wide?btn('返回对话',switchView,{disabled:busy}) : task&&btn('展开审阅',switchView,{disabled:busy}))),
         modelsOpen&&h(ModelSettings,{onClose:()=>setModelsOpen(false)}),
-        h('p',{className:'ce-muted'},'一个任务对应一个代码仓，文档可选。'),
+        h('p',{className:'ce-muted'},'一个任务使用一个代码仓或一组上传源码，文档可选。'),
         h('nav',{'aria-label':'代码提取步骤'},steps.map(([n,label])=>btn(`${n} ${label}`,()=>n>=5?openCodeReview(task,{5:'schema',6:'quality',7:'facts'}[n]):setStep(n),{'aria-current':currentStep===n?'step':undefined,disabled:n>1&&!task||n===3&&!task?.input||n===4&&task?.stage!=='prepared'||n>=5&&!task?.ontology?.schemaReady,key:n}))),
         error&&h('p',{className:'ce-error',role:'alert'},error),notice&&h('p',{role:'status',className:'ce-notice'},notice),
         !data?h('p',{role:'status'},'正在读取代码提取…'):
         currentStep===1?h('form',{onSubmit:async e=>{e.preventDefault();if(task){setStep(2);return}const result=await act('create',{title,description});if(result){initialized.current=true;setStep(2)}}},
-          h('p',null,'填写仓库提取任务的名称与说明。说明可包含仓库用途、关注模块和提取范围。'),
+          h('p',null,'填写代码提取任务的名称与说明。说明可包含仓库用途、关注模块和提取范围。'),
           input('提取名称',h('input',{value:title,required:true,maxLength:140,disabled:!!task,onChange:e=>setTitle(e.target.value),placeholder:'例如：订单服务代码提取'})),
           input('提取说明（可选）',h('textarea',{value:description,maxLength:4000,rows:5,disabled:!!task,onChange:e=>setDescription(e.target.value)})),
           h('button',{type:'submit',className:'ce-primary',disabled:busy||!title.trim()},task?'继续提供材料':'创建并继续')):
         currentStep===2?h('div',null,
-          h('section',null,h('h3',null,'代码仓库'),
+          h('section',null,h('h3',null,'代码来源'),
             input('提取名称',h('input',{value:title,maxLength:140,onChange:e=>edit(setTitle,e.target.value),disabled:frozen})),
             input('提取说明',h('textarea',{value:description,rows:3,maxLength:4000,onChange:e=>edit(setDescription,e.target.value),disabled:frozen})),
-            h('div',{className:'ce-path-field'},h('label',{htmlFor:`ce-repository-${session}`},'代码仓路径'),h('div',{className:'ce-path-row'},h('input',{id:`ce-repository-${session}`,value:path,onChange:e=>edit(setPath,e.target.value),placeholder:'选择目录或输入代码仓绝对路径',disabled:frozen}),btn('浏览',()=>setBrowsing(true),{disabled:frozen,'aria-haspopup':'dialog'}))),
-            browsing&&h(DirectoryPicker,{initial:path,onClose:()=>setBrowsing(false),onSelect:value=>{edit(setPath,value);setBrowsing(false)}}),
-            h('p',{className:'ce-muted'},'支持已挂载的主机路径，也可点击「浏览」选择目录。Docker 需先挂载代码仓所在目录。'),
-            btn(scanEnabled?'扫描目录中的文档：已开启':'扫描目录中的文档：已关闭',()=>edit(setScanEnabled,!scanEnabled),{'aria-pressed':scanEnabled,disabled:frozen}),
-            h('div',{className:'ce-actions'},btn('校验路径并保存',saveMaterials,{className:'ce-primary',disabled:frozen||!path.trim()||!title.trim()}),materialFeedback&&h('span',{role:materialFeedback.error?'alert':'status',className:materialFeedback.error?'ce-error':'ce-muted'},materialFeedback.text),scanEnabled&&btn('开始扫描',async()=>{if(dirty){setError('请先保存材料设置。');return}await act('scan')},{disabled:frozen||dirty||!task.repository})),
-            task.repository&&h('p',{className:'ce-muted'},task.repository.git?`${task.repository.git.branch} · ${task.repository.git.commit.slice(0,10)}${task.repository.git.dirty?' · 有未提交修改':''}`:'未检测到 Git 提交信息'),
-            task.scan&&h('div',{role:'status'},h('p',null,`${statusNames[task.scan.status]} · 已检查 ${task.scan.entries??0} 项，发现 ${task.scan.found??0} 份文档`),task.scan.error&&h('p',{className:'ce-error'},task.scan.error),(task.scan.warnings??[]).map((w,i)=>h('p',{className:'ce-muted',key:i},w)),scanning&&btn('取消扫描',()=>act('cancel',{jobId:task.scan.id}),{disabled:busy}))),
+            h('div',{className:'ce-source-mode',role:'group','aria-label':'代码来源类型'},
+              btn('代码仓库',()=>changeSourceType('repository'),{'aria-pressed':sourceType==='repository',disabled:frozen}),
+              btn('上传源码',()=>changeSourceType('upload'),{'aria-pressed':sourceType==='upload',disabled:frozen})),
+            sourceType==='repository'?h('div',null,
+              h('div',{className:'ce-path-field'},h('label',{htmlFor:`ce-repository-${session}`},'代码仓路径'),h('div',{className:'ce-path-row'},h('input',{id:`ce-repository-${session}`,value:path,onChange:e=>edit(setPath,e.target.value),placeholder:'选择目录或输入代码仓绝对路径',disabled:frozen}),btn('浏览',()=>setBrowsing(true),{disabled:frozen,'aria-haspopup':'dialog'}))),
+              browsing&&h(DirectoryPicker,{initial:path,onClose:()=>setBrowsing(false),onSelect:value=>{edit(setPath,value);setBrowsing(false)}}),
+              h('p',{className:'ce-muted'},'支持已挂载的主机路径，也可点击「浏览」选择目录。Docker 需先挂载代码仓所在目录。'),
+              btn(scanEnabled?'扫描目录中的文档：已开启':'扫描目录中的文档：已关闭',()=>edit(setScanEnabled,!scanEnabled),{'aria-pressed':scanEnabled,disabled:frozen}),
+              h('div',{className:'ce-actions'},btn('校验路径并保存',saveMaterials,{className:'ce-primary',disabled:frozen||!path.trim()||!title.trim()}),materialFeedback&&h('span',{role:materialFeedback.error?'alert':'status',className:materialFeedback.error?'ce-error':'ce-muted'},materialFeedback.text),scanEnabled&&btn('开始扫描',async()=>{if(dirty){setError('请先保存材料设置。');return}await act('scan')},{disabled:frozen||dirty||!task.repository})),
+              task.repository&&task.repository.source!=='upload'&&h('p',{className:'ce-muted'},task.repository.git?`${task.repository.git.branch} · ${task.repository.git.commit.slice(0,10)}${task.repository.git.dirty?' · 有未提交修改':''}`:'未检测到 Git 提交信息'),
+              task.scan&&h('div',{role:'status'},h('p',null,`${statusNames[task.scan.status]} · 已检查 ${task.scan.entries??0} 项，发现 ${task.scan.found??0} 份文档`),task.scan.error&&h('p',{className:'ce-error'},task.scan.error),(task.scan.warnings??[]).map((w,i)=>h('p',{className:'ce-muted',key:i},w)),scanning&&btn('取消扫描',()=>act('cancel',{jobId:task.scan.id}),{disabled:busy})))
+            :h('div',null,
+              h('p',{className:'ce-muted'},'上传 UTF-8 源码文件或整个源码目录，不需要填写仓库路径。支持 C/C++、Java、JavaScript/TypeScript 和 Python；单文件不超过 4 MiB，每批最多 500 个文件、合计 64 MiB。'),
+              h('input',{type:'file',multiple:true,accept:sourceAccept,hidden:true,ref:sourcePicker,onChange:chooseSourceFiles,disabled:frozen}),
+              h('input',{type:'file',multiple:true,webkitdirectory:'',directory:'',hidden:true,ref:sourceDirectoryPicker,onChange:chooseSourceFiles,disabled:frozen}),
+              h('div',{className:'ce-actions'},btn('选择源码文件',()=>sourcePicker.current?.click(),{disabled:frozen}),btn('选择源码目录',()=>sourceDirectoryPicker.current?.click(),{disabled:frozen}),sourceFiles.length>0&&btn('清空选择',()=>setSourceFiles([]),{disabled:frozen})),
+              sourceFiles.length>0&&h('details',{className:'ce-source-files',open:sourceFiles.length<=20},h('summary',null,`已选择 ${sourceFiles.length} 个文件 · ${formatBytes(sourceFiles.reduce((sum,row)=>sum+row.file.size,0))}`),h('ul',null,sourceFiles.map(row=>h('li',{key:row.path},h('span',null,h('strong',null,row.path),h('small',null,formatBytes(row.file.size))),btn('移除',()=>setSourceFiles(sourceFiles.filter(item=>item.path!==row.path)),{disabled:frozen}))))),
+              uploadedSource&&!sourceFiles.length&&h('p',{role:'status',className:'ce-muted'},`已保存 ${task.repository.fileCount} 个源码文件 · ${formatBytes(task.repository.bytes??0)}${task.repository.skippedCount?` · 忽略 ${task.repository.skippedCount} 个不支持文件`:''} · ${task.repository.name}`),
+              sourceFeedback&&h('p',{className:'ce-muted',role:'status'},sourceFeedback),
+              h('div',{className:'ce-actions'},sourceFiles.length>0&&btn('上传并保存源码',uploadSource,{className:'ce-primary',disabled:frozen||!title.trim()}),uploadedSource&&btn('保存标题和说明',saveMaterials,{disabled:frozen||!title.trim()}),materialFeedback&&h('span',{role:materialFeedback.error?'alert':'status',className:materialFeedback.error?'ce-error':'ce-muted'},materialFeedback.text)))),
           h('section',null,h('h3',null,'补充文档'),h('p',{className:'ce-muted'},'可单独上传 Markdown、TXT、PDF 或 DOCX。每批最多 20 份、合计 64 MiB，单份不超过 20 MiB。'),
             h('input',{type:'file',multiple:true,accept:'.md,.markdown,.txt,.pdf,.docx',hidden:true,ref:picker,onChange:e=>{setFiles([...e.target.files]);e.target.value=''},disabled:frozen}),
             btn('上传补充文档',()=>picker.current?.click(),{disabled:frozen}),files.length>0&&h('div',null,h('ul',null,files.map((f,i)=>h('li',{key:i},f.name,' ',btn('移除',()=>setFiles(files.filter((_,j)=>j!==i)),{disabled:busy})))),btn('确认上传',upload,{disabled:frozen}))),
           h('section',null,h('header',null,h('h3',null,'本轮文档'),btn(allSelected?'取消全选':'全选',()=>act('select-documents',{ids:task.documents.filter(d=>selectableDocuments.some(x=>x.id===d.id)?!allSelected:d.selected).map(d=>d.id)}),{disabled:frozen||!selectableDocuments.length})),h('p',{className:'ce-muted'},'勾选要使用的文档。确认后保存内容快照，再进行解析。关闭扫描后，仓库文档不参与本轮。'),
             task.documents.length?h('ul',{className:'ce-documents'},task.documents.map(d=>h('li',{key:d.id},h('label',null,h('input',{type:'checkbox',checked:d.selected,disabled:frozen||d.source==='repository'&&!task.scanEnabled,onChange:e=>act('select-documents',{ids:task.documents.filter(x=>x.id===d.id?e.target.checked:x.selected).map(x=>x.id)})}),h('span',null,d.name,h('small',null,`${d.source==='upload'?'上传':'仓库'} · ${(d.size/1024).toFixed(1)} KiB`))),d.source==='upload'&&btn('移除',()=>act('select-documents',{ids:task.documents.filter(x=>x.id!==d.id&&x.selected).map(x=>x.id),removeId:d.id}),{disabled:frozen})))):h('p',{className:'ce-muted'},'暂无文档，可以直接继续。')),
           dirty&&h('p',{className:'ce-muted'},'材料设置有未保存的修改。'),
-          h('div',{className:'ce-actions'},btn('确认材料并继续',next,{className:'ce-primary',disabled:frozen||dirty||!task.repository}),processing&&h('small',null,'上一轮仍在处理中，可在第三步查看或取消。'))):
+          h('div',{className:'ce-actions'},btn('确认材料并继续',next,{className:'ce-primary',disabled:frozen||dirty||!sourceReady}),processing&&h('small',null,'上一轮仍在处理中，可在第三步查看或取消。'))):
         currentStep===4?h(OntologyRun,{task,act,busy,ctx}):h('div',null,
           task.stage==='prepared'&&h('section',{className:'ce-notice',role:'status'},h('h3',null,'文档准备已完成'),btn('进入本体运行',()=>setStep(4)),h('p',null,task.result?.status==='readyWithPrompt'?'已确认功能结构提示词，可供后续 Schema 生成参考。':'已记录跳过文档背景。'),h('p',{className:'ce-muted'},'下一步使用 Joern 结构图分批生成本体，再进行 Schema 审阅、质量检查和实例抽取。')),
           !task.input&&h('p',{className:'ce-muted'},'材料已变化，请返回第二步重新确认本轮输入。'),

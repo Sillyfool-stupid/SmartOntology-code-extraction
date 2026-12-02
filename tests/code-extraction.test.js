@@ -40,6 +40,43 @@ test('code extraction creates independently, validates paths and skips empty inp
   assert.equal(f.service.fromSession('session-1').id,f.id)
 })
 
+test('uploaded source files replace the repository path and remain available for extraction',async t=>{
+  const f=fixture(t)
+  let task=f.service.require(f.id)
+  task=await f.service.uploadSource(f.id,{
+    version:task.version,title:'上传源码任务',description:'Focus on uploaded source',
+    files:[
+      {name:'main.c',bytes:Buffer.from('int main(void) { return 0; }\n')},
+      {name:'service.h',bytes:Buffer.from('#pragma once\nvoid run(void);\n')},
+      {name:'README.md',bytes:Buffer.from('ignored')},
+    ],
+    paths:['fixture/src/main.c','fixture/include/service.h','fixture/README.md'],
+  })
+  assert.equal(task.sourceType,'upload')
+  assert.equal(task.repository.source,'upload')
+  assert.equal(task.repository.name,'fixture')
+  assert.equal(task.repository.fileCount,2)
+  assert.equal(task.repository.skippedCount,1)
+  assert.ok(task.repository.path.startsWith(join(f.root,'data','sources',f.id)))
+  assert.equal(f.service.list().find(item=>item.id===f.id).sourceType,'upload')
+  task=await f.service.confirm(f.id,{version:task.version})
+  assert.equal(task.stage,'documents')
+  assert.equal(task.runs.length,0)
+  task=f.service.skip(f.id)
+  assert.equal(task.result.status,'readyWithoutDocuments')
+  assert.equal(f.calls(),0)
+})
+
+test('source uploads reject traversal, duplicate paths, unsupported content and invalid UTF-8 atomically',async t=>{
+  const f=fixture(t)
+  const version=()=>f.service.require(f.id).version
+  await assert.rejects(f.service.uploadSource(f.id,{version:version(),files:[{bytes:Buffer.from('int x;')}],paths:['../escape.c']}),/上级目录/)
+  await assert.rejects(f.service.uploadSource(f.id,{version:version(),files:[{bytes:Buffer.from('int x;')},{bytes:Buffer.from('int y;')}],paths:['src/a.c','src/a.c']}),/重复/)
+  await assert.rejects(f.service.uploadSource(f.id,{version:version(),files:[{bytes:Buffer.from('not source')}],paths:['notes.txt']}),/没有可上传/)
+  await assert.rejects(f.service.uploadSource(f.id,{version:version(),files:[{bytes:Buffer.from([0xff,0xfe])}],paths:['src/bad.c']}),/UTF-8/)
+  assert.equal(f.service.require(f.id).repository,null)
+})
+
 test('repository scan applies Git ignores, excludes dependencies, freezes document bytes and deduplicates uploads',async t=>{
   const f=fixture(t)
   execFileSync('git',['init',f.repo],{windowsHide:true,stdio:'ignore'})

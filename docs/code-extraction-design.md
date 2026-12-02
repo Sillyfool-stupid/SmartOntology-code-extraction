@@ -154,7 +154,7 @@
 | 记录 | 关键内容 |
 | --- | --- |
 | ExtractionTask | id、title、description、sessions、lastSession、stage、createdAt、updatedAt。 |
-| RepositoryInput | 用户输入路径、实际路径、可选 Git 信息、文档扫描开关、扫描批次及完整性状态。 |
+| RepositoryInput | 代码来源类型、仓库或上传源码的实际目录、可选 Git 信息、上传文件统计、文档扫描开关、扫描批次及完整性状态。 |
 | Document | id、来源位置列表、内容摘要、快照路径、大小、解析状态、解析器配置版本。 |
 | InputSnapshot | 不可变输入 ID、任务说明、仓库位置、Git 信息、文档修订与选择、扫描配置、创建时间。 |
 | DocumentRun | inputSnapshotId、状态、逐文档进度、错误、分块与摘要、模型标识、提示模板版本。 |
@@ -164,6 +164,8 @@
 任务阶段为 `setup → materials → documents → prepared`；第三步处理状态独立为 `not_started / queued / parsing / generating / needs_attention / draft_ready / confirmed / skipped / failed / cancelled`。阶段状态与运行状态分开，返回查看上一步不删除历史。
 
 每个运行固定输入快照。输入变化时新建运行，旧运行晚到的结果只能写入自己的历史，不能覆盖当前结果。刷新页面可恢复服务端进度；重复点击返回已有运行；取消后保留已完成解析，服务重启将中断运行标记为可重试。
+
+上传源码会先校验相对路径、文件类型、UTF-8 编码和大小，再写入任务数据目录下的独立源码快照。Joern 准备阶段将该快照当作只读代码根目录处理，因此仓库与上传模式共用源码扫描、结构图导出、证据包和 Schema 合并流程。上传模式不使用仓库文档扫描，但可继续单独上传说明文档。
 
 后续 Schema 流程读取显式交接对象：任务 ID、输入快照 ID、仓库位置、已确认提示词版本（可为空）、文档证据索引和跳过原因。后续源代码分析仍需创建自己的代码内容快照，不能把文档快照当成整个代码仓的固定版本。
 

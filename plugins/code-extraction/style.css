@@ -18,6 +18,14 @@
 .ce-error { color:light-dark(#b42318,#ffaaa0); overflow-wrap:anywhere; }
 .ce-notice { background:color-mix(in srgb,#70acf4 12%,transparent); padding:.7rem; border-radius:.5rem; }
 .ce-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin:.8rem 0; }
+.ce-source-mode { display:inline-flex; gap:.25rem; padding:.25rem; margin:.4rem 0 .8rem; border:1px solid var(--ce-line); border-radius:.55rem; }
+.ce-source-mode button { border-color:transparent; background:transparent; }
+.ce-source-mode button[aria-pressed="true"] { background:#2465a6; border-color:#2465a6; color:white; }
+.ce-source-files { margin:.8rem 0; padding:.6rem; border:1px solid var(--ce-line); border-radius:.5rem; }
+.ce-source-files>ul { max-height:240px; overflow:auto; list-style:none; padding:0; margin:.5rem 0 0; }
+.ce-source-files>ul>li { display:flex; align-items:center; justify-content:space-between; gap:.7rem; padding:.45rem 0; border-top:1px solid var(--ce-line); }
+.ce-source-files>ul>li>span { min-width:0; display:flex; flex-direction:column; gap:.2rem; }
+.ce-source-files strong,.ce-source-files small { overflow-wrap:anywhere; }
 .ce-task-list,.ce-documents { padding:0; list-style:none; }
 .ce-task-list>li,.ce-documents>li { display:flex; justify-content:space-between; align-items:center; gap:.7rem; padding:.8rem 0; border-bottom:1px solid var(--ce-line); }
 .ce-task-list>li { padding:1.2rem; border:1px solid var(--ce-line); border-radius:.7rem; margin:.9rem 0; }

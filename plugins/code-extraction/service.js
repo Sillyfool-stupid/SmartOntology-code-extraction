@@ -1,13 +1,13 @@
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { join, basename, extname } from 'node:path'
+import { join, basename, dirname, extname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { CaseError, identity } from '../workbench/store.js'
 import { modelIdentity, modelJson } from '../workbench/models.js'
 import { pythonCommand } from '../workbench/engines/ontocast.js'
-import { hash, limits, validateRepository, scanRepository, readRepositoryDocument, validateDocument } from './repository.js'
+import { hash, limits, validateRepository, validateSourceUpload, scanRepository, readRepositoryDocument, validateDocument } from './repository.js'
 import { buildDocumentCandidates, renderCandidateTurtle } from './candidates.js'
 import { ModelRoutingStore } from './model-routing.js'
 
@@ -98,12 +98,12 @@ export class ExtractionService {
   save(task) { task.updatedAt = now(); this.db.prepare('INSERT INTO tasks VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(task.id, task.session, JSON.stringify(task)); return task }
   require(id) { const row = this.db.prepare('SELECT data FROM tasks WHERE id=?').get(identity(id)); if (!row) throw new CaseError('找不到代码提取任务', 404); return JSON.parse(row.data) }
   fromSession(session) { const row = this.db.prepare('SELECT data FROM tasks WHERE session=?').get(identity(session)); return row ? JSON.parse(row.data) : null }
-  list() { return this.db.prepare('SELECT data FROM tasks').all().map(row => { const t = JSON.parse(row.data); return { id: t.id, title: t.title, session: t.session, stage: t.stage, repository: t.repository?.path, updatedAt: t.updatedAt } }).sort((a,b) => b.updatedAt.localeCompare(a.updatedAt)) }
+  list() { return this.db.prepare('SELECT data FROM tasks').all().map(row => { const t = JSON.parse(row.data); return { id: t.id, title: t.title, session: t.session, stage: t.stage, repository: t.repository?.path, sourceType: t.sourceType ?? 'repository', sourceName: t.repository?.source === 'upload' ? t.repository.name : t.repository?.path, updatedAt: t.updatedAt } }).sort((a,b) => b.updatedAt.localeCompare(a.updatedAt)) }
   create(session, input) {
     identity(session)
     const prior = this.fromSession(session)
     if (prior) return prior
-    return this.save({ id: randomUUID(), session, title: text(input.title, '名称', 140, true), description: text(input.description ?? '', '说明', 4000), stage: 'materials', documents: [], runs: [], prompts: [], snapshots: [], repository: null, scanEnabled: false, scan: null, version: 1, input: null, result: null, createdAt: now() })
+    return this.save({ id: randomUUID(), session, title: text(input.title, '名称', 140, true), description: text(input.description ?? '', '说明', 4000), stage: 'materials', documents: [], runs: [], prompts: [], snapshots: [], repository: null, sourceType: 'repository', scanEnabled: false, scan: null, version: 1, input: null, result: null, createdAt: now() })
   }
   check(task, input) { if (input.version !== task.version) throw new CaseError('任务已更新，请刷新后重试', 409) }
   idle(task) { if (active(task.scan)) throw new CaseError('请等待扫描完成或取消扫描', 409) }
@@ -112,11 +112,58 @@ export class ExtractionService {
     let task = this.require(id); this.check(task, input); this.idle(task)
     const title = text(input.title ?? task.title, '名称', 140, true)
     const description = text(input.description ?? task.description, '说明', 4000)
-    const repository = await validateRepository(input.path ?? task.repository?.path ?? '')
+    const sourceType = input.sourceType ?? task.sourceType ?? (task.repository?.source === 'upload' ? 'upload' : 'repository')
+    if (!['repository', 'upload'].includes(sourceType)) throw new CaseError('代码来源类型无效')
+    let repository
+    if (sourceType === 'upload') {
+      if (task.repository?.source !== 'upload') throw new CaseError('请先上传源码文件')
+      const validated = await validateRepository(task.repository.path)
+      repository = { ...task.repository, path: validated.path, git: null }
+    } else {
+      const currentPath = task.repository?.source === 'upload' ? '' : task.repository?.path
+      repository = { ...(await validateRepository(input.path ?? currentPath ?? '')), source: 'repository' }
+    }
     task = this.require(id); this.check(task, input); this.idle(task)
-    if (task.repository?.path !== repository.path) { task.documents = task.documents.filter(d => d.source === 'upload'); task.scan = null }
-    task.title = title; task.description = description; task.repository = repository; task.scanEnabled = input.scanEnabled === true
+    if (task.repository?.path !== repository.path || (task.sourceType ?? 'repository') !== sourceType) {
+      task.documents = task.documents.filter(d => d.source === 'upload')
+      task.scan = null
+    }
+    task.title = title; task.description = description; task.sourceType = sourceType; task.repository = repository
+    task.scanEnabled = sourceType === 'repository' && input.scanEnabled === true
     this.invalidate(task); return this.save(task)
+  }
+  async uploadSource(id, input) {
+    let task = this.require(id); this.check(task, input); this.idle(task)
+    const title = text(input.title ?? task.title, '名称', 140, true)
+    const description = text(input.description ?? task.description, '说明', 4000)
+    const prepared = validateSourceUpload(input.files, input.paths)
+    const root = join(this.directory, 'sources', task.id, randomUUID())
+    try {
+      for (const file of prepared.files) {
+        const target = join(root, file.path)
+        mkdirSync(dirname(target), { recursive: true })
+        writeFileSync(target, file.bytes, { flag: 'wx' })
+      }
+    } catch (error) {
+      rmSync(root, { recursive: true, force: true })
+      throw new CaseError(`源码上传保存失败：${error.message}`)
+    }
+    try {
+      task = this.require(id); this.check(task, input); this.idle(task)
+    } catch (error) {
+      rmSync(root, { recursive: true, force: true })
+      throw error
+    }
+    task.title = title; task.description = description
+    task.sourceType = 'upload'
+    task.repository = {
+      path: root, git: null, source: 'upload', name: prepared.name || title,
+      fileCount: prepared.files.length, bytes: prepared.bytes, skippedCount: prepared.skipped.length,
+    }
+    task.scanEnabled = false; task.scan = null
+    task.documents = task.documents.filter(d => d.source === 'upload')
+    this.invalidate(task)
+    return this.save(task)
   }
   blob(bytes) { const sha256 = hash(bytes); const path = join(this.blobs, sha256); try { writeFileSync(path, bytes, { flag: 'wx' }) } catch (e) { if (e.code !== 'EEXIST') throw e }; return sha256 }
   addUploads(id, files, version) {
@@ -141,6 +188,7 @@ export class ExtractionService {
   startScan(id) {
     const task = this.require(id)
     if (active(task.scan)) return task
+    if (task.sourceType === 'upload' || task.repository?.source === 'upload') throw new CaseError('上传源码模式不支持扫描仓库文档')
     if (!task.repository || !task.scanEnabled) throw new CaseError('请保存仓库路径并开启文档扫描')
     task.scan = { id: randomUUID(), status: 'scanning', entries: 0, found: 0, startedAt: now() }
     this.invalidate(task); this.save(task)
@@ -163,7 +211,8 @@ export class ExtractionService {
   }
   async confirm(id, input) {
     let task = this.require(id); this.check(task, input); this.idle(task)
-    if (!task.repository) throw new CaseError('请先校验并保存仓库路径')
+    if (!task.repository) throw new CaseError('请先保存代码仓路径或上传源码文件')
+    if (task.sourceType === 'upload' && task.repository.source !== 'upload') throw new CaseError('请重新上传源码文件')
     await validateRepository(task.repository.path)
     if (task.scanEnabled && task.scan?.status !== 'success') throw new CaseError('请先完成当前仓库的文档扫描，或关闭扫描后继续')
     const chosen = task.documents.filter(d => d.selected && (d.source === 'upload' || task.scanEnabled))
@@ -272,7 +321,7 @@ export class ExtractionService {
       await Promise.all(workers)
       const merged=mergeDocumentFacts(results.flatMap(result=>result.facts))
       const unresolved=[...new Set(results.flatMap(result=>result.unresolved))]
-      const generated=renderDocumentPrompt({repository:basename(snapshot.repository.path),description:snapshot.description,facts:merged.facts,unresolved,conflicts:merged.conflicts})
+      const generated=renderDocumentPrompt({repository:snapshot.repository.name ?? basename(snapshot.repository.path),description:snapshot.description,facts:merged.facts,unresolved,conflicts:merged.conflicts})
       const candidateItems=buildDocumentCandidates(merged.facts)
       const candidateTtl=renderCandidateTurtle(candidateItems)
       const candidateDirectory=join(this.directory,'candidates');mkdirSync(candidateDirectory,{recursive:true})

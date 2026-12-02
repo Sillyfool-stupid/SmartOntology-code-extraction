@@ -9,9 +9,58 @@ import { repositoryPath } from './directories.js'
 const exec = promisify(execFile)
 export const extensions = ['.md', '.markdown', '.txt', '.pdf', '.docx']
 export const limits = { maxFiles: 100, maxFileBytes: 20 * 1024 ** 2, maxBytes: 128 * 1024 ** 2, maxEntries: 20000, maxCandidates: 500 }
+export const sourceExtensions = ['.c', '.h', '.cc', '.cpp', '.cxx', '.hpp', '.hxx', '.java', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.py']
+export const sourceLimits = { maxFiles: 500, maxFileBytes: 4 * 1024 ** 2, maxBytes: 64 * 1024 ** 2 }
 const excluded = new Set(['.git', 'node_modules', '.venv', 'venv', 'dist', 'build', 'coverage', '__pycache__', '.cache', '.dsh'])
+const sourceExtensionSet = new Set(sourceExtensions)
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 export const inside = (root, path) => { const rel = relative(root, path); return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`) }
+
+export function sourcePath(value) {
+  if (typeof value !== 'string') throw new CaseError('源码文件路径无效')
+  const path = value.trim().replaceAll('\\', '/').replace(/^\.\/+/, '')
+  if (!path || path.length > 1000 || path.includes('\0') || path.startsWith('/') || /^[A-Za-z]:/.test(path)) {
+    throw new CaseError('源码文件路径必须是安全的相对路径')
+  }
+  const parts = path.split('/')
+  if (parts.some(part => !part || part === '.' || part === '..' || /[\u0000-\u001f]/u.test(part))) {
+    throw new CaseError('源码文件路径不能包含空段、上级目录或控制字符')
+  }
+  return parts.join('/')
+}
+
+export function validateSourceUpload(files, paths) {
+  if (!Array.isArray(files) || !Array.isArray(paths) || !files.length || files.length !== paths.length) {
+    throw new CaseError('请选择要上传的源码文件')
+  }
+  if (files.length > sourceLimits.maxFiles) throw new CaseError(`每批最多上传 ${sourceLimits.maxFiles} 个源码文件`)
+  const seen = new Set(), accepted = [], skipped = []
+  let bytes = 0
+  for (let index = 0; index < files.length; index++) {
+    const relativePath = sourcePath(paths[index])
+    const duplicateKey = process.platform === 'win32' ? relativePath.toLowerCase() : relativePath
+    if (seen.has(duplicateKey)) throw new CaseError(`源码文件路径重复：${relativePath}`)
+    seen.add(duplicateKey)
+    const content = files[index]?.bytes
+    if (!content?.length) throw new CaseError(`源码文件为空：${relativePath}`)
+    const parts = relativePath.split('/')
+    const suffix = extname(relativePath).toLowerCase()
+    if (parts.some(part => excluded.has(part.toLowerCase())) || /^\.env(?:\.|$)/i.test(parts.at(-1)) || !sourceExtensionSet.has(suffix)) {
+      skipped.push(relativePath)
+      continue
+    }
+    if (content.length > sourceLimits.maxFileBytes) throw new CaseError(`${relativePath} 超过单文件 4 MiB 上限`)
+    try { new TextDecoder('utf-8', { fatal: true }).decode(content) }
+    catch { throw new CaseError(`${relativePath} 需使用 UTF-8 编码`) }
+    bytes += content.length
+    if (bytes > sourceLimits.maxBytes) throw new CaseError('源码文件合计超过 64 MiB 上限')
+    accepted.push({ name: relativePath, path: relativePath, bytes: content })
+  }
+  if (!accepted.length) throw new CaseError('没有可上传的 UTF-8 源码文件')
+  const firstRoot = accepted[0].path.split('/')[0]
+  const nested = accepted.every(file => file.path.split('/')[0] === firstRoot) && accepted.some(file => file.path.includes('/'))
+  return { files: accepted, skipped, bytes, name: nested ? firstRoot : '' }
+}
 
 export async function validateRepository(path) {
   if (typeof path === 'string') path = repositoryPath(path)

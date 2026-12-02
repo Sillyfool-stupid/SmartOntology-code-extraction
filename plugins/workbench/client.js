@@ -1868,11 +1868,7 @@ window.__ModuleLoader__.load({
             selectedAcceptable.length > 0 && button(`采用所选建议（${number(selectedAcceptable.length)}）`, () => acceptReview(selectedAcceptable),
               { className: 'so-primary', disabled: locked }),
             selectedAcceptable.length !== allAcceptable.length && allAcceptable.length > 0 &&
-              button(`采用全部建议（${number(allAcceptable.length)}）`, () => acceptReview(allAcceptable), { disabled: locked }),
-            reviewBlocked === 0 && button('定稿 Schema', () => act('confirm-schema'), {
-              className: allAcceptable.length || selectedAcceptable.length ? undefined : 'so-primary',
-              disabled: locked || approved?.revision === draft.revision,
-            }))),
+              button(`采用全部建议（${number(allAcceptable.length)}）`, () => acceptReview(allAcceptable), { disabled: locked }))),
         reviewItems.length > 0 && h('ul', { className: 'so-schema-review-items' }, reviewItems.map(reviewRow)))
 
       const schemaView = draft && h('div', { className: 'so-schema-primary' },

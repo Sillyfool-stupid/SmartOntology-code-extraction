@@ -1942,6 +1942,10 @@ window.__ModuleLoader__.load({
           reviewPending > 0 && h('span', null, ` · ${number(reviewPending)} 个元素有建议待确认`),
           reviewBlocked > 0 && h('span', { className: 'so-error' }, ` · ${number(reviewBlocked)} 个元素被阻断`)),
         h('div', { className: 'so-actions' },
+          reviewItems.length > 0 && button(`查看待处理项（${number(reviewItems.length)}）`, () => {
+            setSchemaSection('structure')
+            setView('review')
+          }, { disabled: locked }),
           allAcceptable.length > 0 && button(`采用全部建议（${number(allAcceptable.length)}）`, () => acceptReview(allAcceptable), { disabled: locked }),
           button(approved?.revision === draft.revision ? '当前草稿已定稿' : '定稿 Schema', () => act('confirm-schema'), {
             className: 'so-primary', disabled: locked || reviewBlocked > 0 || approved?.revision === draft.revision,
@@ -1969,7 +1973,7 @@ window.__ModuleLoader__.load({
               role: 'tab', 'aria-selected': schemaSection === 'release', disabled: locked || !approved,
             })),
           h('div', { className: 'so-schema-content' },
-            schemaSection === 'structure' && h('div', null, schemaView, advancedSchema, schemaActions),
+            schemaSection === 'structure' && h('div', null, schemaActions, schemaView, advancedSchema),
             schemaSection === 'release' && releaseReview,
             !fullscreen && h('div', { className: 'so-actions so-schema-next-actions' },
               draft && button('前往语义覆盖与质量', () => go('quality'), { disabled: locked }),

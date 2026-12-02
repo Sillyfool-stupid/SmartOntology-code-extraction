@@ -192,14 +192,16 @@ test('schema review groups automatic, pending and blocking decisions', async t =
     { id: 'urn:test:quantity', kind: 'field', label: 'quantity', domain: 'urn:test:Order' },
     { id: 'urn:test:approvedBy', kind: 'relation', label: 'approved by', domain: 'urn:test:Order',
       range: 'urn:test:Approver', field_states: { domain: 'pending' } },
+    { id: 'urn:test:brokenRelation', kind: 'relation', label: 'broken relation', domain: 'urn:test:Order' },
     { id: 'urn:test:limit', kind: 'constraint', label: 'limit' },
   ]
   const report = inspectSchemaReview(elements)
-  assert.deepEqual(report.summary, { total: 6, auto: 2, review: 3, blocked: 1 })
+  assert.deepEqual(report.summary, { total: 7, auto: 2, review: 4, blocked: 1 })
   assert.deepEqual(report.items.map(item => [item.id, item.field, item.severity]), [
-    ['urn:test:quantity', 'range', 'blocked'],
+    ['urn:test:brokenRelation', 'range', 'blocked'],
     ['urn:test:approvedBy', 'domain', 'review'],
     ['urn:test:limit', 'domain', 'review'],
+    ['urn:test:quantity', 'range', 'review'],
     ['urn:test:status', 'range', 'review'],
   ])
   assert.deepEqual(report.items.find(item => item.id === 'urn:test:status').suggestions,

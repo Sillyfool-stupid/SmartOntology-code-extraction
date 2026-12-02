@@ -141,7 +141,7 @@
 .so-schema-review-item p { margin-block: .35rem; }
 .so-schema-review-values { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
 .so-schema-review-values code { padding: .08rem .3rem; border: 1px solid var(--so-line); border-radius: .3rem; background: var(--so-wash); }
-.so-schema-actionbar { position: sticky; bottom: .4rem; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; margin-top: .8rem; padding: .65rem .75rem; border: 1px solid var(--so-line); border-radius: .55rem; background: color-mix(in srgb, var(--so-background, #fff) 94%, transparent); box-shadow: 0 5px 20px #1428411f; backdrop-filter: blur(8px); }
+.so-schema-actionbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; margin-block: .65rem .8rem; padding: .65rem .75rem; border: 1px solid var(--so-line); border-radius: .55rem; background: var(--so-wash); }
 .so-schema-actionbar p { margin: 0; }
 .so-schema-actionbar .so-actions { margin: 0; }
 .so-schema-advanced { margin-block: .75rem; padding: .6rem .75rem; border: 1px solid var(--so-line); border-radius: .5rem; }

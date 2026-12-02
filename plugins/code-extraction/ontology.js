@@ -27,6 +27,22 @@ const ontologyTimeoutMs=()=>{
   return Number.isSafeInteger(configured)&&configured>=60000?configured:600000
 }
 const canonicalId=id=>{if(typeof id!=='string'||!/^(?:urn:code-ontology:concept:)?[A-Za-z][A-Za-z0-9_-]{0,159}$/.test(id))throw new CaseError('模型返回无效概念 ID',502);return id.startsWith(base)?id:base+id}
+export function inferFieldDomains(items) {
+  const classIds=new Set(items.filter(item=>item.kind==='class').map(item=>item.id))
+  let changed=false
+  for(const item of items){
+    if(item.kind!=='field'||item.domain)continue
+    const parent=item.parent&&classIds.has(canonicalId(item.parent))?canonicalId(item.parent):null
+    const local=item.id.startsWith(base)?item.id.slice(base.length):''
+    const inferred=parent??[...classIds].filter(id=>id.startsWith(base))
+      .map(id=>id.slice(base.length)).filter(prefix=>prefix.length>=3&&local.length>prefix.length&&local.startsWith(prefix))
+      .sort((left,right)=>right.length-left.length)[0]
+    if(!inferred)continue
+    item.domain=inferred.startsWith(base)?inferred:base+inferred
+    changed=true
+  }
+  return changed
+}
 const modules=new Set(['domain','task','application','upper','unclassified'])
 const moduleAliases={'领域':'domain','任务':'task','应用':'application','上层':'upper','待归类':'unclassified'}
 const normalizeModule=value=>modules.has(value)?value:moduleAliases[value]??'unclassified'
@@ -228,6 +244,7 @@ export class CodeOntology {
     const state=JSON.parse(readFileSync(join(task.ontology.root,checkpoint),'utf8'))
     const spec=JSON.parse(readFileSync(join(task.ontology.root,'execution.json'),'utf8'))
     const anchors=spec.packs.map(p=>({id:p.id,materialId:p.materialId,locator:p.locator,quote:p.text.slice(0,1000)}))
+    inferFieldDomains(state.items)
     const result=await this.prepare({mode:'render-schema',items:state.items,facts:[],anchors},new AbortController().signal)
     writeFileSync(join(task.ontology.root,'schema.ttl'),result.ttl)
     this.bridge.store.update(value.id,c=>{
@@ -309,6 +326,8 @@ export class CodeOntology {
           const id=canonicalId(item.id)
           const sourceName=isEnglishText(item.sourceName)?item.sourceName.trim():''
           const relationType=item.kind==='relation'?inferRelationType(item):undefined
+          const parent=item.parent?canonicalId(item.parent):undefined
+          let domain=item.domain?canonicalId(item.domain):undefined
           let label=isEnglishText(item.label)?item.label.trim():humanize(sourceName||id)
           if(!isEnglishText(item.label))unresolved.push(`${id} returned a non-English label; replaced it with ${label}`)
           if(item.kind==='relation'&&!isEnglishText(item.label))label=`${relationVerb[relationType]} ${humanize(item.range||id)}`
@@ -323,7 +342,12 @@ export class CodeOntology {
               if(!range)unresolved.push(`${id} range type ${String(item.range).slice(0,80)} was not recognized; range omitted`)
             }
           }
-          return [{id,kind:item.kind,label,definition,module:normalizeModule(item.module),evidence:[pack.id],quote,...(sourceName&&{sourceName}),...(relationType&&{relationType}),...(item.parent&&{parent:canonicalId(item.parent)}),...(item.domain&&{domain:canonicalId(item.domain)}),...(range&&{range})}]
+          if(item.kind==='field'&&!domain){
+            const owner={id,kind:'field',parent}
+            inferFieldDomains([...classIds].map(classId=>({id:classId,kind:'class'})).concat(owner))
+            domain=owner.domain
+          }
+          return [{id,kind:item.kind,label,definition,module:normalizeModule(item.module),evidence:[pack.id],quote,...(sourceName&&{sourceName}),...(relationType&&{relationType}),...(parent&&item.kind!=='field'&&{parent}),...(domain&&{domain}),...(range&&{range})}]
         })
         return {candidates,facts:[],unresolved}
       }
@@ -446,6 +470,7 @@ export class CodeOntology {
       state.items=documentMerge.items
       state.conflicts.push(...documentMerge.conflicts.map(text=>({pack:'document-candidates',text})))
       const classes=new Set(state.items.filter(item=>item.kind==='class').map(item=>item.id))
+      inferFieldDomains(state.items)
       for(const item of state.items){
         for(const key of ['parent','domain']){
           if(item[key]&&!classes.has(item[key])){state.unresolved.push({pack:item.evidence?.[0]??'schema',text:`${item.id} ${key} referenced undefined class ${item[key]}; reference removed`});delete item[key]}

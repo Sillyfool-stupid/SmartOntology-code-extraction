@@ -76,6 +76,8 @@ test('field ranges distinguish C/XSD scalars, same-batch classes and unknown typ
     {id:'Container_version',kind:'field',label:'版本',definition:'无符号版本',parent:'Container',domain:'Container',range:'xsd:unsignedInt',evidence:[data.evidence.id],quote:'Order'},
     {id:'Container_state',kind:'field',label:'状态',definition:'状态引用',parent:'Container',domain:'Container',range:'State',evidence:[data.evidence.id],quote:'Order'},
     {id:'Container_mystery',kind:'field',label:'未知值',definition:'未识别范围',parent:'Container',domain:'Container',range:'vendor:opaque',evidence:[data.evidence.id],quote:'Order'},
+    {id:'Container_parentOnly',kind:'field',label:'父类归属',definition:'仅返回父类',parent:'Container',range:'xsd:int',evidence:[data.evidence.id],quote:'Order'},
+    {id:'Container_inferred',kind:'field',label:'标识归属',definition:'从符号前缀推断归属',range:'xsd:string',evidence:[data.evidence.id],quote:'Order'},
   ],unresolved:[]}))
   const result=await f.ontology.run(f.request,new AbortController().signal,f.model)
   assert.match(result.ttl,/rdfs:range xsd:int/)
@@ -83,6 +85,8 @@ test('field ranges distinguish C/XSD scalars, same-batch classes and unknown typ
   assert.match(result.ttl,/urn:code-ontology:concept:State/)
   assert.ok(result.unresolved.some(item=>/vendor:opaque/.test(item.text)))
   assert.doesNotMatch(result.ttl,/Container_id> a owl:DatatypeProperty[\\s\\S]*?rdfs:subClassOf/)
+  assert.match(result.ttl,/Container_parentOnly> a owl:DatatypeProperty[\s\S]*?rdfs:domain <urn:code-ontology:concept:Container>/)
+  assert.match(result.ttl,/Container_inferred> a owl:DatatypeProperty[\s\S]*?rdfs:domain <urn:code-ontology:concept:Container>/)
 })
 
 test('evidence quotes can span split boundaries and request splitting preserves complete lines',()=>{

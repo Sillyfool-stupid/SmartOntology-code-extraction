@@ -67,7 +67,9 @@ export function inspectSchemaReview(elements = []) {
       }
       if (!current.length) {
         const choices = suggestions(item, side)
-        issue(item, side, 'blocked', `缺少${fieldLabel}。`, current, choices)
+        const severity = item.kind === 'field' && side === 'range' ? 'review' : 'blocked'
+        issue(item, side, severity, item.kind === 'field' && side === 'range'
+          ? '缺少数据类型，可在定稿前补充或确认不适用。' : `缺少${fieldLabel}。`, current, choices)
         continue
       }
       const invalid = current.filter(value => UNSPECIFIC.has(value) ||

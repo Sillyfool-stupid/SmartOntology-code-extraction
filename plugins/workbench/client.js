@@ -1904,7 +1904,7 @@ window.__ModuleLoader__.load({
                   : h('p', { className: 'so-muted' }, `暂无${schemaTypeLabel(activeView)}`)),
               selected && h('div', { className: 'so-element-card' }, inspect(selected)))))
 
-      const advancedSchema = h('details', { className: 'so-schema-advanced' }, h('summary', null, '高级：导入、候选与 Turtle'),
+      const advancedSchema = c && h('details', { className: 'so-schema-advanced' }, h('summary', null, '高级：导入、候选与 Turtle'),
         h('label', { className: 'so-import' }, '导入 Schema 文件 ',
           h('input', { type: 'file', accept: '.owl,.ttl', disabled: locked, onChange: importSchema })),
         c.runs.some(run => run.mode === 'ontology' && run.status === 'succeeded' && run.id !== draft?.runId) &&

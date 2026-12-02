@@ -10,6 +10,7 @@ import { Runs, summarize } from '../plugins/workbench/runs.js'
 import { createModelService } from '../plugins/workbench/models.js'
 import { instanceModel, projectInstances } from '../plugins/workbench/assets/instance-graph.js'
 import { nextVersion, releaseIri, SchemaVersioning, seriesIri } from '../plugins/workbench/versioning.js'
+import { inspectSchemaReview } from '../plugins/workbench/schema_review.js'
 
 test('DSH model selection shares endpoint and credential, including rotation for queued runs', async () => {
   const a = { provider: 'gateway', model: 'alpha' }
@@ -179,6 +180,41 @@ test('schema version registry stores parents, channels, manifests, and content-a
   assert.equal(manifest['owl:versionInfo'], '1.0.0')
   assert.equal(manifest['dcat:distribution'][0].format, undefined)
   assert.equal(manifest['dcat:distribution'][0]['dct:format'], 'text/turtle')
+})
+
+test('schema review groups automatic, pending and blocking decisions', async t => {
+  const elements = [
+    { id: 'urn:test:Order', kind: 'class', label: 'Order', definition: 'Order' },
+    { id: 'urn:test:createdBy', kind: 'relation', label: 'created by', domain: 'urn:test:Order',
+      range: 'urn:test:Customer' },
+    { id: 'urn:test:status', kind: 'field', label: 'status', domain: 'urn:test:Order',
+      range: `${'http://www.w3.org/2001/XMLSchema#'}string`, field_states: { range: 'pending' } },
+    { id: 'urn:test:quantity', kind: 'field', label: 'quantity', domain: 'urn:test:Order' },
+    { id: 'urn:test:approvedBy', kind: 'relation', label: 'approved by', domain: 'urn:test:Order',
+      range: 'urn:test:Approver', field_states: { domain: 'pending' } },
+    { id: 'urn:test:limit', kind: 'constraint', label: 'limit' },
+  ]
+  const report = inspectSchemaReview(elements)
+  assert.deepEqual(report.summary, { total: 6, auto: 2, review: 3, blocked: 1 })
+  assert.deepEqual(report.items.map(item => [item.id, item.field, item.severity]), [
+    ['urn:test:quantity', 'range', 'blocked'],
+    ['urn:test:approvedBy', 'domain', 'review'],
+    ['urn:test:limit', 'domain', 'review'],
+    ['urn:test:status', 'range', 'review'],
+  ])
+  assert.deepEqual(report.items.find(item => item.id === 'urn:test:status').suggestions,
+    ['http://www.w3.org/2001/XMLSchema#string'])
+
+  const { store, id } = caseFixture(t)
+  store.update(id, value => {
+    value.schemaDraft = { ttl: '', elements, revision: 'review-one', runId: null, history: [] }
+  })
+  const runs = new Runs(store, { resolve: async () => ({ model: 'test' }) })
+  try {
+    assert.deepEqual(runs.review(id).schemaReview, report)
+  } finally {
+    await runs.close()
+  }
 })
 
 test('links existing sessions without replacing them, and freezes input revisions', t => {

@@ -69,6 +69,14 @@ window.__ModuleLoader__.load({
       field: [['domain', '适用类'], ['range', '值的数据类型']],
       constraint: [['domain', '适用类']],
     }
+    const reviewFieldLabels = { domain: '起点/适用类', range: '目标/数据类型', parent: '父类' }
+    const reviewSeverityLabels = { blocked: '阻断', review: '待确认' }
+    const reviewAcceptable = item => item.suggestions?.length > 0 && !item.complex
+    const reviewOperation = item => ({
+      action: 'upsert', kind: item.kind, id: item.id, label: item.label,
+      [item.field]: item.suggestions,
+      [`${item.field}_state`]: '',
+    })
     const xsd = 'http://www.w3.org/2001/XMLSchema#'
     const datatypeNames = ['string', 'integer', 'nonNegativeInteger', 'decimal', 'double', 'float', 'boolean', 'date', 'dateTime', 'time', 'duration', 'anyURI']
     const iriLabel = iri => iri.startsWith(xsd) ? `xsd:${iri.slice(xsd.length)}` : iri.split(/[#/]/).filter(Boolean).at(-1) ?? iri
@@ -1656,12 +1664,14 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [edit, setEdit] = useState(null)
       const [editor, setEditor] = useState(null)
-      const [view, setView] = useState('graph')
+      const [view, setView] = useState('review')
       const [graphRoot, setGraphRoot] = useState(null)
       const [graphDetail, setGraphDetail] = useState(null)
       const [graphFocus, setGraphFocus] = useState(null)
       const [selections, setSelections] = useState(() => reviewSelections.get(session) ?? {})
       const [visited, setVisited] = useState(() => new Set())
+      const [schemaSection, setSchemaSection] = useState('structure')
+      const [reviewSelection, setReviewSelection] = useState(() => new Set())
       const reviewPage = useRef(null)
       const { workspace, fullscreen, toggleFullscreen } = useGraphFullscreen()
       const query = `?${new URLSearchParams({ session, review: '1' })}`
@@ -1700,7 +1710,15 @@ window.__ModuleLoader__.load({
       const graph = useMemo(() => classGraph(draft?.elements ?? []), [draft?.revision])
       const neighborhood = useMemo(() => classNeighborhood(graph, graphFocus), [graph, graphFocus])
       useEffect(() => { if (graphFocus && !neighborhood) setGraphFocus(null) }, [graphFocus, neighborhood])
-      const tabs = [['graph', '关系图'], ...[...schemaTypes].filter(([kind]) =>
+      const reviewPlan = c?.schemaReview ?? { summary: { auto: 0, review: 0, blocked: 0, total: 0 }, items: [] }
+      const reviewItems = reviewPlan.items ?? []
+      const reviewBlocked = reviewPlan.summary?.blocked ?? 0
+      const reviewPending = reviewPlan.summary?.review ?? 0
+      const reviewAutomatic = reviewPlan.summary?.auto ?? 0
+      const selectedReviewItems = reviewItems.filter(item => reviewSelection.has(`${item.id}:${item.field}`))
+      const selectedAcceptable = selectedReviewItems.filter(reviewAcceptable)
+      const allAcceptable = reviewItems.filter(reviewAcceptable)
+      const tabs = [['review', `待处理 · ${number(reviewItems.length)}`], ['graph', '关系图'], ...[...schemaTypes].filter(([kind]) =>
         kind !== 'constraint' || draft?.elements.some(item => item.kind === kind))]
       const activeView = tabs.some(([kind]) => kind === view) ? view : 'graph'
       const listed = draft?.elements.filter(item => item.kind === activeView) ?? []
@@ -1740,6 +1758,27 @@ window.__ModuleLoader__.load({
         setError('')
         setEditor({ item, revision: draft.revision, label: item.label, definition: item.definition ?? '', confirmed: {},
           values: Object.fromEntries(schemaFields[item.kind].map(([side]) => [side, schemaValues(item, side)])) })
+      }
+      const reviewKey = item => `${item.id}:${item.field}`
+      const toggleReview = item => {
+        const key = reviewKey(item)
+        setReviewSelection(prior => {
+          const next = new Set(prior)
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
+          return next
+        })
+      }
+      async function acceptReview(items) {
+        const operations = items.filter(reviewAcceptable).map(reviewOperation)
+        if (!operations.length) return
+        if (await act('adjust-schema', { revision: draft.revision, operations })) setReviewSelection(new Set())
+      }
+      function openReviewItem(item) {
+        const element = draft?.elements.find(entry => entry.id === item.id)
+        if (!element) return
+        selectInList(element)
+        beginEdit(element)
       }
       function selectTab(event, index) {
         const next = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
@@ -1794,6 +1833,48 @@ window.__ModuleLoader__.load({
           : h(SchemaDetails, { item, draft, candidate, c, classes: graph.classes, select, disabled: locked, discuss, beginEdit })
       }
 
+      const reviewRow = item => {
+        const acceptable = reviewAcceptable(item)
+        const key = reviewKey(item)
+        return h('li', { key, 'data-severity': item.severity, className: 'so-schema-review-item' },
+          h('div', { className: 'so-schema-review-item-head' },
+            acceptable && h('input', { type: 'checkbox', checked: reviewSelection.has(key), disabled: locked,
+              'aria-label': `选择 ${item.label} ${reviewFieldLabels[item.field] ?? item.field}`,
+              onChange: () => toggleReview(item) }),
+            h('span', { className: 'so-schema-review-badge', 'data-severity': item.severity },
+              reviewSeverityLabels[item.severity] ?? item.severity),
+            h('strong', null, item.label),
+            h('span', { className: 'so-muted' }, `${schemaTypeLabel(item.kind)} · ${reviewFieldLabels[item.field] ?? item.field}`)),
+          h('p', null, item.reason),
+          item.current?.length > 0 && h('p', { className: 'so-schema-review-values' }, h('span', null, '当前 · '),
+            item.current.map(value => h('code', { key: value, title: value }, iriLabel(value)))),
+          item.suggestions?.length > 0 && h('p', { className: 'so-schema-review-values' }, h('span', null, '建议 · '),
+            item.suggestions.map(value => h('code', { key: value, title: value }, iriLabel(value)))),
+          h('div', { className: 'so-actions' },
+            acceptable && button('采用建议', () => acceptReview([item]), { disabled: locked }),
+            button(item.suggestions?.length ? '查看并编辑' : '去处理', () => openReviewItem(item), { disabled: locked })))
+      }
+
+      const reviewQueue = draft && h('div', { className: 'so-schema-review-queue' },
+        h('div', { className: 'so-schema-review-summary', role: 'status' },
+          h('div', null, h('strong', null, number(reviewAutomatic)), h('span', null, '可自动通过')),
+          h('div', { 'data-severity': 'review' }, h('strong', null, number(reviewPending)), h('span', null, '待确认')),
+          h('div', { 'data-severity': 'blocked' }, h('strong', null, number(reviewBlocked)), h('span', null, '阻断'))),
+        h('div', { className: 'so-schema-review-intro' },
+          h('p', null, reviewItems.length
+            ? '只需处理下列异常项。完整关系图、元素明细和 Turtle 编辑仍在其他视图。'
+            : '结构检查未发现待处理项，可以直接定稿。'),
+          h('div', { className: 'so-actions' },
+            selectedAcceptable.length > 0 && button(`采用所选建议（${number(selectedAcceptable.length)}）`, () => acceptReview(selectedAcceptable),
+              { className: 'so-primary', disabled: locked }),
+            selectedAcceptable.length !== allAcceptable.length && allAcceptable.length > 0 &&
+              button(`采用全部建议（${number(allAcceptable.length)}）`, () => acceptReview(allAcceptable), { disabled: locked }),
+            reviewBlocked === 0 && button('定稿 Schema', () => act('confirm-schema'), {
+              className: allAcceptable.length || selectedAcceptable.length ? undefined : 'so-primary',
+              disabled: locked || approved?.revision === draft.revision,
+            }))),
+        reviewItems.length > 0 && h('ul', { className: 'so-schema-review-items' }, reviewItems.map(reviewRow)))
+
       const schemaView = draft && h('div', { className: 'so-schema-primary' },
         h('div', { role: 'tablist', 'aria-label': 'Schema 视图', className: 'so-schema-tabs' },
           tabs.map(([kind, label], index) => button(label, () => setView(kind), {
@@ -1802,7 +1883,9 @@ window.__ModuleLoader__.load({
             disabled: locked, onKeyDown: event => selectTab(event, index),
           }))),
         h('div', { role: 'tabpanel', id: `so-schema-view-${session}`, 'aria-labelledby': `so-schema-tab-${session}-${activeView}` },
-          activeView === 'graph'
+          activeView === 'review'
+            ? reviewQueue
+            : activeView === 'graph'
             ? h('div', { className: 'so-schema-graph-view' },
               h(OntologyGraph, { graph: neighborhood?.graph ?? graph, session, selected: root?.id, onSelect: openClass,
                 focus: neighborhood, onFocus: () => setGraphFocus({ id: root.id, depth: 1 }),
@@ -1825,50 +1908,75 @@ window.__ModuleLoader__.load({
                   : h('p', { className: 'so-muted' }, `暂无${schemaTypeLabel(activeView)}`)),
               selected && h('div', { className: 'so-element-card' }, inspect(selected)))))
 
+      const advancedSchema = h('details', { className: 'so-schema-advanced' }, h('summary', null, '高级：导入、候选与 Turtle'),
+        h('label', { className: 'so-import' }, '导入 Schema 文件 ',
+          h('input', { type: 'file', accept: '.owl,.ttl', disabled: locked, onChange: importSchema })),
+        c.runs.some(run => run.mode === 'ontology' && run.status === 'succeeded' && run.id !== draft?.runId) &&
+          h('details', null, h('summary', null, '选择其他候选为草稿'),
+            h('ul', null, c.runs.filter(run => run.mode === 'ontology' && run.status === 'succeeded' && run.id !== draft?.runId)
+              .map(run => h('li', { key: run.id }, button(`${run.engine} · ${run.id.slice(0, 8)}`, () => act('use-candidate', { runId: run.id }),
+                { disabled: locked }))))),
+        draft && h('div', { className: 'so-schema-tools' },
+          candidate?.result?.anchors && h('details', null, h('summary', null, '生成输入的原文位置'),
+            h('ul', null, candidate.result.anchors.map(anchor => {
+              const material = c.materials.find(item => item.id === anchor.materialId)
+              return material && h('li', { key: anchor.id }, h('a', { target: '_blank', rel: 'noreferrer',
+                href: `${materialHref(c.id, material)}${anchor.page ? `#page=${anchor.page}` : ''}` }, anchor.locator))
+            }))),
+          draft.changes?.length > 0 && h('details', null, h('summary', null, `上次修改 · ${draft.changes.length} 个元素`),
+            h(SchemaGroups, { items: draft.changes, getElement: change => change.after ?? change.before,
+              renderItem: change => h('li', { key: `${change.action}:${schemaElementKey(change.after ?? change.before)}` },
+                h('strong', null, `${change.action} · ${change.label}`),
+                h('p', { className: 'so-lines so-muted' }, [change.before, change.after].filter(Boolean)
+                  .map(item => JSON.stringify(item)).join('\n→ '))) })),
+          h('details', null, h('summary', null, '编辑 Turtle 草稿'),
+            h('textarea', { className: 'so-turtle', rows: 12, value: edit?.text ?? draft.ttl, 'aria-label': 'Turtle 草稿',
+              disabled: busy || !!editor, onChange: e => setEdit({ text: e.target.value, revision: edit?.revision ?? draft.revision }) }),
+            h('div', { className: 'so-actions' }, button('保存修改', () => act('edit-schema', { ttl: edit.text }), { disabled: busy || !edit }),
+              edit && button('放弃未保存的修改', () => setEdit(null)))),
+          h('div', { className: 'so-actions' },
+            button('撤销上次修改', () => act('undo-schema'), { disabled: locked || !draft.canUndo }))),
+        code && candidate?.result && h('details', null, h('summary', null, '代码抽取待核查与冲突'),
+          h('p', { className: 'so-muted' }, '自动抽取结果尚需人工语义确认。'),
+          h('ul', null, [...(candidate.result.unresolved ?? []), ...(candidate.result.conflicts ?? [])]
+            .map((item, index) => h('li', { key: index }, item.text)))))
+
+      const schemaActions = draft && h('div', { className: 'so-schema-actionbar' },
+        h('p', null, h('strong', null, `${number(reviewAutomatic)} 项可自动通过`),
+          reviewPending > 0 && h('span', null, ` · ${number(reviewPending)} 个元素有建议待确认`),
+          reviewBlocked > 0 && h('span', { className: 'so-error' }, ` · ${number(reviewBlocked)} 个元素被阻断`)),
+        h('div', { className: 'so-actions' },
+          allAcceptable.length > 0 && button(`采用全部建议（${number(allAcceptable.length)}）`, () => acceptReview(allAcceptable), { disabled: locked }),
+          button(approved?.revision === draft.revision ? '当前草稿已定稿' : '定稿 Schema', () => act('confirm-schema'), {
+            className: 'so-primary', disabled: locked || reviewBlocked > 0 || approved?.revision === draft.revision,
+          })))
+
+      const releaseReview = approved
+        ? h('div', { className: 'so-schema-release' },
+          h(SemanticAssetReview, { c, draft, approved, model: data.model, busy: locked, act, report: setError }),
+          h(OntologyPublication, { key: approved.id, c, schema: approved, busy: locked, act }),
+          approved.qualityAtApproval && h('details', null, h('summary', null, '最新版本的定稿质量记录'),
+            approved.qualityAtApproval.status === 'not_run' ? h('p', { className: 'so-muted' }, '定稿时未运行本版本的质量评估。')
+              : h('ul', null, approved.qualityAtApproval.gaps.map(gap => h('li', { key: gap.id }, `${gap.id} · ${gap.gap}`)),
+                approved.qualityAtApproval.goal.status === 'pending' && h('li', null, `+1 · ${approved.qualityAtApproval.goal.gap}`))))
+        : h('p', { className: 'so-muted' }, '定稿 Schema 后可在这里管理规则、查询模板、术语表、发布产物和版本历史。')
+
       const schemaReview = c && stage === 'schema' && h('section', { ref: workspace, className: 'so-schema-workspace', 'data-fullscreen': fullscreen ?? undefined },
           h('header', { className: 'so-schema-heading' }, h('h2', null, 'Schema 审阅'),
             draft && button(fullscreen ? '退出全屏' : '全屏查看 Schema', toggleFullscreen)),
           error && !editor && fullscreen && h('p', { role: 'alert', className: 'so-error' }, error),
+          h('div', { className: 'so-schema-section-tabs', role: 'tablist', 'aria-label': 'Schema 审阅分区' },
+            button('结构审阅', () => setSchemaSection('structure'), {
+              role: 'tab', 'aria-selected': schemaSection === 'structure', disabled: locked,
+            }),
+            button('发布与产物', () => setSchemaSection('release'), {
+              role: 'tab', 'aria-selected': schemaSection === 'release', disabled: locked || !approved,
+            })),
           h('div', { className: 'so-schema-content' },
-            schemaView,
-            code && candidate?.result && h('details',null,h('summary',null,'代码抽取待核查与冲突'),h('p',{className:'so-muted'},'自动抽取结果尚需人工语义确认。'),h('ul',null,[...(candidate.result.unresolved??[]),...(candidate.result.conflicts??[])].map((item,index)=>h('li',{key:index},item.text)))),
-            h('label', { className: 'so-import' }, '导入已发布的 Schema ',
-              h('input', { type: 'file', accept: '.owl,.ttl', disabled: locked, onChange: importSchema })),
-            c.runs.some(run => run.mode === 'ontology' && run.status === 'succeeded' && run.id !== draft?.runId) &&
-              h('details', null, h('summary', null, '选择其他候选为草稿'),
-                h('ul', null, c.runs.filter(run => run.mode === 'ontology' && run.status === 'succeeded' && run.id !== draft?.runId)
-                  .map(run => h('li', { key: run.id }, button(`${run.engine} · ${run.id.slice(0, 8)}`, () => act('use-candidate', { runId: run.id }),
-                    { disabled: locked }))))),
-            draft && h('div', { className: 'so-schema-tools' },
-              candidate?.result?.anchors && h('details', null, h('summary', null, '生成输入的原文位置'),
-                h('ul', null, candidate.result.anchors.map(anchor => {
-                  const material = c.materials.find(item => item.id === anchor.materialId)
-                  return material && h('li', { key: anchor.id }, h('a', { target: '_blank', rel: 'noreferrer',
-                    href: `${materialHref(c.id, material)}${anchor.page ? `#page=${anchor.page}` : ''}` }, anchor.locator))
-                }))),
-              draft.changes?.length > 0 && h('details', null, h('summary', null, `上次修改 · ${draft.changes.length} 个元素`),
-                h(SchemaGroups, { items: draft.changes, getElement: change => change.after ?? change.before,
-                  renderItem: change => h('li', { key: `${change.action}:${schemaElementKey(change.after ?? change.before)}` },
-                    h('strong', null, `${change.action} · ${change.label}`),
-                    h('p', { className: 'so-lines so-muted' }, [change.before, change.after].filter(Boolean)
-                      .map(item => JSON.stringify(item)).join('\n→ '))) })),
-              h('details', null, h('summary', null, '编辑 Turtle 草稿'),
-                h('textarea', { className: 'so-turtle', rows: 12, value: edit?.text ?? draft.ttl, 'aria-label': 'Turtle 草稿',
-                  disabled: busy || !!editor, onChange: e => setEdit({ text: e.target.value, revision: edit?.revision ?? draft.revision }) }),
-                h('div', { className: 'so-actions' }, button('保存修改', () => act('edit-schema', { ttl: edit.text }), { disabled: busy || !edit }),
-                  edit && button('放弃未保存的修改', () => setEdit(null))),
-              ),
-              h('div', { className: 'so-actions' },
-                button('撤销上次修改', () => act('undo-schema'), { disabled: locked || !draft.canUndo }),
-                button('定稿 Schema', () => act('confirm-schema'), { disabled: locked || approved?.revision === draft.revision })),
-            ),
-            (draft || approved) && h(SemanticAssetReview, { c, draft, approved, model: data.model, busy: locked, act, report: setError }),
-            approved && h(OntologyPublication, { key: approved.id, c, schema: approved, busy: locked, act }),
-            approved?.qualityAtApproval && h('details', null, h('summary', null, '最新版本的定稿质量记录'),
-              approved.qualityAtApproval.status === 'not_run' ? h('p', { className: 'so-muted' }, '定稿时未运行本版本的质量评估。')
-                : h('ul', null, approved.qualityAtApproval.gaps.map(gap => h('li', { key: gap.id }, `${gap.id} · ${gap.gap}`)),
-                  approved.qualityAtApproval.goal.status === 'pending' && h('li', null, `+1 · ${approved.qualityAtApproval.goal.gap}`))),
-            !fullscreen && h('div', { className: 'so-actions' }, draft && button('前往语义覆盖与质量', () => go('quality'), { disabled: locked }),
+            schemaSection === 'structure' && h('div', null, schemaView, advancedSchema, schemaActions),
+            schemaSection === 'release' && releaseReview,
+            !fullscreen && h('div', { className: 'so-actions so-schema-next-actions' },
+              draft && button('前往语义覆盖与质量', () => go('quality'), { disabled: locked }),
               approved && button('前往实例抽取', () => go('facts'), { disabled: locked }))))
 
       const reviewedBatches = c?.runs.filter(run => run.mode === 'facts' && run.status === 'succeeded').slice().reverse() ?? []

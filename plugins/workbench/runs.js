@@ -8,6 +8,7 @@ import { semantica } from './engines/semantica.js'
 import { createModelService, modelIdentity } from './models.js'
 import { flowMaterials } from './diagnosis.js'
 import { SchemaVersioning, schemaHash } from './versioning.js'
+import { inspectSchemaReview } from './schema_review.js'
 
 const time = () => new Date().toISOString()
 
@@ -280,6 +281,7 @@ export class Runs {
     const extractedSchemas = new Set(value.runs.filter(run => run.mode === 'facts' && run.status === 'succeeded').map(run => run.schemaId))
     return { ...summary, semanticAssets: value.semanticAssets ?? [], flowDrafts: value.flowDrafts ?? [],
       versionHistory: this.versions.history(caseId),
+      schemaReview: value.schemaDraft ? inspectSchemaReview(value.schemaDraft.elements) : null,
       schemas: summary.schemas.map((schema, index) => extractedSchemas.has(schema.id)
       ? { ...schema, elements: value.schemas[index].elements } : schema),
       schemaQuality: quality && quality.basis === input?.basis ? quality : null,
@@ -447,8 +449,8 @@ export class Runs {
   async adjust(caseId, revision, operations, signal) {
     const current = this.store.require(caseId)
     this.checkRevision(current, revision)
-    if (!current.schemaDraft || !Array.isArray(operations) || !operations.length || operations.length > 30) {
-      throw new CaseError('请提供 1 至 30 项草稿修改')
+    if (!current.schemaDraft || !Array.isArray(operations) || !operations.length || operations.length > 100) {
+      throw new CaseError('请提供 1 至 100 项草稿修改')
     }
     const result = await pythonCommand({ mode: 'adjust', ttl: current.schemaDraft.ttl, operations }, signal)
     return this.store.update(caseId, value => {
